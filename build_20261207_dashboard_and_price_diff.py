@@ -1111,6 +1111,732 @@ def main():
             "// 最新单期全量 300 款模式，无需按旧快照二次截断"
         )
 
+        # 11. 注入【产品ID聚合视图】CSS、切换栏、渲染引擎、行内SKU详情展开及产品级CSV导出
+        content = re.sub(
+            r'占全盘 [\d,]+ 条: <b id="kpi-sku-pct">',
+            f'占全盘 {total_skus_cnt:,} 条: <b id="kpi-sku-pct">',
+            content
+        )
+
+        prod_agg_css = """
+        /* 📦 产品ID聚合视图与行内SKU详情展开样式 */
+        .tab1-agg-switcher {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            border-radius: 8px;
+            padding: 3px 6px;
+        }
+        .tab1-agg-switcher .agg-label {
+            font-size: 11px;
+            color: #94a3b8;
+            font-weight: 700;
+            padding: 0 4px;
+        }
+        .agg-pill-btn {
+            border: 1px solid transparent;
+            background: transparent;
+            color: #cbd5e1;
+            font-size: 12px;
+            font-weight: 600;
+            padding: 5px 11px;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.16s ease;
+            white-space: nowrap;
+        }
+        .agg-pill-btn:hover {
+            color: #fff;
+            background: rgba(51, 65, 85, 0.6);
+        }
+        .agg-pill-btn.active {
+            background: linear-gradient(135deg, #0284c7, #2563eb);
+            color: #fff;
+            border-color: #38bdf8;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
+        }
+        .agg-prod-row {
+            cursor: pointer;
+            transition: background 0.15s ease;
+        }
+        .agg-prod-row:hover {
+            background: rgba(56, 189, 248, 0.08) !important;
+        }
+        .agg-prod-row.expanded {
+            background: rgba(37, 99, 235, 0.14) !important;
+        }
+        .agg-sku-count-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 9px;
+            border-radius: 999px;
+            background: rgba(56, 189, 248, 0.16);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            color: #7dd3fc;
+            font-size: 12px;
+            font-weight: 700;
+            font-family: ui-monospace, monospace;
+            white-space: nowrap;
+        }
+        .agg-price-range-main {
+            color: #34d399;
+            font-weight: 800;
+            font-size: 14px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            white-space: nowrap;
+        }
+        .agg-price-range-sub {
+            font-size: 11px;
+            color: #94a3b8;
+            margin-top: 2px;
+            font-family: ui-monospace, monospace;
+            white-space: nowrap;
+        }
+        .agg-expand-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 4px 10px;
+            border-radius: 6px;
+            border: 1px solid rgba(56, 189, 248, 0.5);
+            background: rgba(2, 132, 199, 0.18);
+            color: #7dd3fc;
+            font-size: 11px;
+            font-weight: 700;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: all 0.15s ease;
+        }
+        .agg-expand-btn:hover, .agg-expand-btn.open {
+            background: #0284c7;
+            color: #fff;
+            border-color: #38bdf8;
+        }
+        .agg-drawer-row td {
+            padding: 0 !important;
+            background: rgba(10, 17, 32, 0.96) !important;
+            border-bottom: 2px solid rgba(56, 189, 248, 0.35) !important;
+        }
+        .agg-drawer-box {
+            padding: 12px 16px 14px 28px;
+            border-left: 3px solid #38bdf8;
+        }
+        .agg-drawer-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 8px;
+            font-size: 12px;
+            color: #cbd5e1;
+        }
+        .agg-sub-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+            background: rgba(15, 23, 42, 0.75);
+            border: 1px solid rgba(51, 65, 85, 0.7);
+            border-radius: 6px;
+            overflow: hidden;
+        }
+        .agg-sub-table th {
+            background: rgba(30, 41, 59, 0.9);
+            color: #94a3b8;
+            font-weight: 600;
+            text-align: left;
+            padding: 7px 10px;
+            border-bottom: 1px solid #334155;
+            font-size: 11px;
+        }
+        .agg-sub-table td {
+            padding: 7px 10px !important;
+            border-bottom: 1px solid rgba(51, 65, 85, 0.45) !important;
+            color: #e2e8f0;
+            vertical-align: middle;
+        }
+        .agg-sub-table tr:hover td {
+            background: rgba(56, 189, 248, 0.08) !important;
+        }
+        .agg-trend-chip {
+            display: inline-block;
+            padding: 1px 6px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 700;
+            margin-right: 3px;
+            font-family: ui-monospace, monospace;
+        }
+        .agg-chip-up { background: rgba(239,68,68,0.18); color: #f87171; border: 1px solid rgba(239,68,68,0.4); }
+        .agg-chip-down { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
+        .agg-chip-same { background: rgba(148,163,184,0.15); color: #94a3b8; border: 1px solid rgba(148,163,184,0.3); }
+        .agg-chip-new { background: rgba(139,92,246,0.18); color: #c4b5fd; border: 1px solid rgba(139,92,246,0.4); }
+        """
+
+        if "/* 📦 产品ID聚合视图与行内SKU详情展开样式 */" not in content:
+            content = content.replace("    </style>\n</head>", prod_agg_css + "\n    </style>\n</head>", 1)
+
+        # 替换 Tab 1 右侧操作栏，加入三态【聚合维度切换器】
+        old_toolbar_block = """            <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
+                <button class="btn-export" id="btn-tab1-view-mode" onclick="toggleTab1ViewMode()" style="background: rgba(37,99,235,0.2); border: 1px solid #3b82f6; color: #60a5fa;" title="切换紧凑单行宽表或展开主图标签">⚡ 模式：紧凑纯净宽表</button>
+                <button class="btn-export" id="btn-tab1-card-toggle" onclick="toggleTab1CardMode()" style="background: rgba(148,163,184,0.12); border: 1px solid var(--border); color: #cbd5e1;" title="在透视大宽表与传统大卡片视图间切换">🗂️ 切换为传统大卡片</button>
+                <button class="btn-export" onclick="resetColumnWidths()" style="background: rgba(15,23,42,0.8); border: 1px solid var(--border); color: #94a3b8;" title="恢复各列默认初始宽度">↔️ 恢复默认列宽</button>
+                <button class="btn-export" onclick="exportCurrentCSV()">📥 导出当前结果为 CSV</button>
+            </div>"""
+
+        new_toolbar_block = """            <div style="display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;">
+                <div class="tab1-agg-switcher" role="group" aria-label="聚合展示维度">
+                    <span class="agg-label">聚合维度:</span>
+                    <button class="agg-pill-btn active" id="btn-agg-sku" onclick="setTab1ViewType('table')" title="按单个 1.8m SKU 明细逐行展示">📋 SKU级别明细</button>
+                    <button class="agg-pill-btn" id="btn-agg-product" onclick="setTab1ViewType('product')" title="按商品ID聚合展示：最低~最高价格段、命中SKU数量，支持点击展开每个产品的SKU详情">📦 产品ID聚合</button>
+                    <button class="agg-pill-btn" id="btn-agg-card" onclick="setTab1ViewType('card')" title="按商品大卡片展开展示">🗂️ 卡片视图</button>
+                </div>
+                <button class="btn-export" id="btn-prod-expand-all" onclick="toggleAllProductDrawers()" style="display: none; background: rgba(16,185,129,0.16); border: 1px solid #10b981; color: #34d399;" title="一键展开或收起当前页全部产品的SKU明细">📂 展开全部SKU明细</button>
+                <button class="btn-export" id="btn-tab1-view-mode" onclick="toggleTab1ViewMode()" style="background: rgba(37,99,235,0.2); border: 1px solid #3b82f6; color: #60a5fa;" title="切换紧凑单行宽表或展开主图标签">⚡ 模式：紧凑纯净宽表</button>
+                <button class="btn-export" id="btn-tab1-reset-cols" onclick="resetColumnWidths()" style="background: rgba(15,23,42,0.8); border: 1px solid var(--border); color: #94a3b8;" title="恢复各列默认初始宽度">↔️ 恢复默认列宽</button>
+                <button class="btn-export" id="btn-tab1-export-csv" onclick="exportCurrentCSV()">📥 导出当前结果为 CSV</button>
+            </div>"""
+
+        if old_toolbar_block in content:
+            content = content.replace(old_toolbar_block, new_toolbar_block, 1)
+
+        # 在 runCustomFilter 中接入 product 分支
+        old_dispatch = """            if (window.tab1ViewType === 'card') {
+                renderProductCards(matchedProducts, 'custom-results-container', true);
+            } else {
+                renderCustomSkuTable(matchedProducts, 'custom-results-container');
+            }"""
+
+        new_dispatch = """            if (window.tab1ViewType === 'card') {
+                renderProductCards(matchedProducts, 'custom-results-container', true);
+            } else if (window.tab1ViewType === 'product') {
+                renderProductAggregatedTable(matchedProducts, 'custom-results-container');
+            } else {
+                renderCustomSkuTable(matchedProducts, 'custom-results-container');
+            }"""
+
+        if old_dispatch in content:
+            content = content.replace(old_dispatch, new_dispatch, 1)
+
+        # 注入产品ID聚合渲染引擎与交互函数
+        prod_agg_js = """
+        // =========================================================================
+        // 📦 TAB 1 产品 ID 维度聚合分析引擎 (1行=1商品ID · 价格区间 · 命中SKU数 · 行内展开明细)
+        // =========================================================================
+        window.tab1ProdSortCol = 'rank';
+        window.tab1ProdSortAsc = true;
+        window.tab1ProdRenderLimit = 60;
+        window.tab1ExpandedProdIds = new Set();
+        window.tab1ProdExpandAll = false;
+        window.tab1AggProductsCache = [];
+
+        function setTab1ViewType(viewType) {
+            window.tab1ViewType = viewType || 'table';
+            document.querySelectorAll('.tab1-agg-switcher .agg-pill-btn').forEach(b => b.classList.remove('active'));
+            if (window.tab1ViewType === 'product') {
+                document.getElementById('btn-agg-product')?.classList.add('active');
+            } else if (window.tab1ViewType === 'card') {
+                document.getElementById('btn-agg-card')?.classList.add('active');
+            } else {
+                document.getElementById('btn-agg-sku')?.classList.add('active');
+            }
+
+            const modeBtn = document.getElementById('btn-tab1-view-mode');
+            const resetBtn = document.getElementById('btn-tab1-reset-cols');
+            const expAllBtn = document.getElementById('btn-prod-expand-all');
+            const exportBtn = document.getElementById('btn-tab1-export-csv');
+
+            if (modeBtn) modeBtn.style.display = (window.tab1ViewType === 'table' ? 'inline-flex' : 'none');
+            if (resetBtn) resetBtn.style.display = (window.tab1ViewType === 'table' ? 'inline-flex' : 'none');
+            if (expAllBtn) expAllBtn.style.display = (window.tab1ViewType === 'product' ? 'inline-flex' : 'none');
+            if (exportBtn) {
+                exportBtn.innerText = (window.tab1ViewType === 'product' ? '📥 导出产品聚合 CSV' : '📥 导出当前结果为 CSV');
+            }
+
+            runCustomFilter();
+        }
+
+        function sortTab1ProductTable(col) {
+            if (window.tab1ProdSortCol === col) {
+                window.tab1ProdSortAsc = !window.tab1ProdSortAsc;
+            } else {
+                window.tab1ProdSortCol = col;
+                window.tab1ProdSortAsc = (col === 'rank' || col === 'min_price' || col === 'itemId' || col === 'shop');
+            }
+            if (window._LAST_FILTERED) {
+                renderProductAggregatedTable(window._LAST_FILTERED, 'custom-results-container');
+            }
+        }
+
+        function loadMoreTab1Products(step) {
+            if (step === 99999) {
+                window.tab1ProdRenderLimit = 99999;
+            } else {
+                window.tab1ProdRenderLimit += step;
+            }
+            if (window._LAST_FILTERED) {
+                renderProductAggregatedTable(window._LAST_FILTERED, 'custom-results-container');
+            }
+        }
+
+        function toggleProductSkuDrawer(itemId, event) {
+            if (event) event.stopPropagation();
+            const key = String(itemId);
+            const drawerRow = document.getElementById('agg-drawer-' + key);
+            const prodRow = document.getElementById('agg-row-' + key);
+            const btn = document.getElementById('agg-btn-' + key);
+            if (!drawerRow) return;
+
+            const isOpen = drawerRow.style.display !== 'none';
+            if (isOpen) {
+                drawerRow.style.display = 'none';
+                window.tab1ExpandedProdIds.delete(key);
+                if (prodRow) prodRow.classList.remove('expanded');
+                if (btn) {
+                    btn.classList.remove('open');
+                    btn.innerHTML = btn.getAttribute('data-closed-label') || '🔎 SKU明细 ▾';
+                }
+            } else {
+                drawerRow.style.display = 'table-row';
+                window.tab1ExpandedProdIds.add(key);
+                if (prodRow) prodRow.classList.add('expanded');
+                if (btn) {
+                    btn.classList.add('open');
+                    btn.innerHTML = btn.getAttribute('data-open-label') || '🔼 收起SKU';
+                }
+            }
+        }
+
+        function toggleAllProductDrawers() {
+            window.tab1ProdExpandAll = !window.tab1ProdExpandAll;
+            const btn = document.getElementById('btn-prod-expand-all');
+            if (btn) {
+                btn.innerText = window.tab1ProdExpandAll ? '📁 收起全部SKU明细' : '📂 展开全部SKU明细';
+            }
+            const rows = document.querySelectorAll('#v2-prod-tbody tr.agg-drawer-row');
+            rows.forEach(tr => {
+                const key = tr.getAttribute('data-item-id');
+                const prodRow = document.getElementById('agg-row-' + key);
+                const expBtn = document.getElementById('agg-btn-' + key);
+                if (window.tab1ProdExpandAll) {
+                    tr.style.display = 'table-row';
+                    window.tab1ExpandedProdIds.add(key);
+                    if (prodRow) prodRow.classList.add('expanded');
+                    if (expBtn) {
+                        expBtn.classList.add('open');
+                        expBtn.innerHTML = expBtn.getAttribute('data-open-label') || '🔼 收起SKU';
+                    }
+                } else {
+                    tr.style.display = 'none';
+                    window.tab1ExpandedProdIds.delete(key);
+                    if (prodRow) prodRow.classList.remove('expanded');
+                    if (expBtn) {
+                        expBtn.classList.remove('open');
+                        expBtn.innerHTML = expBtn.getAttribute('data-closed-label') || '🔎 SKU明细 ▾';
+                    }
+                }
+            });
+        }
+
+        function toggleDrawerOtherSkus(itemId, btnEl) {
+            const box = document.getElementById('agg-other-skus-' + itemId);
+            if (!box) return;
+            const show = box.style.display === 'none';
+            box.style.display = show ? 'block' : 'none';
+            if (btnEl) {
+                const cnt = btnEl.getAttribute('data-count') || '';
+                btnEl.innerText = show ? `▼ 收起该商品其余非命中 SKU (${cnt} 个)` : `▶ 查看该商品其余不符合当前筛选条件的 SKU (${cnt} 个)`;
+            }
+        }
+
+        function renderProductAggregatedTable(matchedProducts, containerId) {
+            const container = document.getElementById(containerId);
+            if (!container) return;
+
+            if (!matchedProducts || matchedProducts.length === 0) {
+                container.innerHTML = `<div class="empty-hint">🔍 没有找到符合当前条件的商品。</div>`;
+                window.tab1AggProductsCache = [];
+                return;
+            }
+
+            // 按商品 ID (itemId) 聚合（确保 1 行 = 1 唯一产品 ID）
+            const groupedMap = new Map();
+            matchedProducts.forEach(item => {
+                const p = item.product;
+                const key = String(p.itemId || p.unique_id || p.rank);
+                if (!groupedMap.has(key)) {
+                    groupedMap.set(key, {
+                        product: p,
+                        matchedSkus: [...(item.matchedSkus || [])],
+                        otherSkus: [...(item.otherSkus || [])]
+                    });
+                } else {
+                    const existing = groupedMap.get(key);
+                    existing.matchedSkus.push(...(item.matchedSkus || []));
+                }
+            });
+
+            const aggRows = [];
+            groupedMap.forEach((entry, key) => {
+                const p = entry.product;
+                const mSkus = entry.matchedSkus;
+                const oSkus = entry.otherSkus;
+                const prices = mSkus.map(s => s.price).filter(v => v !== null && v !== undefined && !isNaN(v) && v > 0).sort((a, b) => a - b);
+                const minP = prices.length ? prices[0] : (p.min_price || 0);
+                const maxP = prices.length ? prices[prices.length - 1] : (p.max_price || 0);
+                const medP = prices.length ? prices[Math.floor(prices.length / 2)] : (p.median_price || 0);
+                const meanP = prices.length ? +(prices.reduce((a, b) => a + b, 0) / prices.length).toFixed(2) : (p.mean_price || 0);
+
+                const heights = Array.from(new Set(mSkus.map(s => s.height).filter(h => h !== null && h !== undefined))).sort((a, b) => a - b);
+                const hDisp = heights.length === 0 ? (p.height_display || '-') : (heights.length === 1 ? `${heights[0]}cm` : `${heights[0]}~${heights[heights.length - 1]}cm`);
+
+                let upCnt = 0, downCnt = 0, sameCnt = 0, newCnt = 0;
+                const diffs = [];
+                mSkus.forEach(s => {
+                    if (s.price_trend === 'up') upCnt++;
+                    else if (s.price_trend === 'down') downCnt++;
+                    else if (s.price_trend === 'same') sameCnt++;
+                    else if (s.price_trend === 'new_sku' || s.price_trend === 'new_product') newCnt++;
+                    if (s.price_diff !== null && s.price_diff !== undefined && !isNaN(s.price_diff)) {
+                        diffs.push(s.price_diff);
+                    }
+                });
+                const avgDiff = diffs.length ? +(diffs.reduce((a, b) => a + b, 0) / diffs.length).toFixed(1) : null;
+
+                aggRows.push({
+                    itemId: key,
+                    unique_id: p.unique_id || key,
+                    rank: p.rank,
+                    prev_rank: p.market_rank_prev,
+                    rank_change_text: p.rank_change_text || '-',
+                    is_company: !!p.is_company,
+                    source: p.is_company ? 'company' : 'market',
+                    shop: p.shop || '',
+                    title: p.title || '',
+                    main_img_url: p.main_img_url || p.local_img_path || '',
+                    link: getTmallDetailUrl(key) || p.link || '',
+                    matched_sku_count: mSkus.length,
+                    total_sku_count: p.sku_count || (mSkus.length + oSkus.length),
+                    min_price: minP,
+                    max_price: maxP,
+                    price_span: +(maxP - minP).toFixed(2),
+                    median_price: medP,
+                    mean_price: meanP,
+                    height_display: hDisp,
+                    up_count: upCnt,
+                    down_count: downCnt,
+                    same_count: sameCnt,
+                    new_count: newCnt,
+                    avg_diff: avgDiff,
+                    matchedSkus: mSkus,
+                    otherSkus: oSkus,
+                    product: p
+                });
+            });
+
+            // 排序
+            aggRows.sort((a, b) => {
+                let valA = a[window.tab1ProdSortCol];
+                let valB = b[window.tab1ProdSortCol];
+                if (valA === null || valA === undefined) valA = -999999;
+                if (valB === null || valB === undefined) valB = -999999;
+                if (typeof valA === 'string') {
+                    return window.tab1ProdSortAsc ? valA.localeCompare(valB) : valB.localeCompare(valA);
+                }
+                return window.tab1ProdSortAsc ? valA - valB : valB - valA;
+            });
+
+            window.tab1AggProductsCache = aggRows;
+
+            const totalProdCount = aggRows.length;
+            const totalMatchedSkus = aggRows.reduce((acc, r) => acc + r.matched_sku_count, 0);
+            const displayed = aggRows.slice(0, window.tab1ProdRenderLimit);
+
+            let html = `
+                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; padding: 8px 14px; background: rgba(2, 132, 199, 0.12); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 8px; font-size: 12px; color: #cbd5e1;">
+                    <div>
+                        📦 <b style="color: #38bdf8;">当前已按产品 ID 聚合展示</b>：共 <b style="color: #fff;">${totalProdCount}</b> 款唯一产品（聚合包含 <b style="color: #60a5fa;">${totalMatchedSkus}</b> 个符合当前筛选条件的 1.8m SKU）
+                    </div>
+                    <div style="color: #94a3b8;">💡 提示：点击任意产品行或右侧 <b style="color: #7dd3fc;">[🔎 查看SKU明细]</b> 即可展开该产品符合条件的全部 SKU 与涨跌详情</div>
+                </div>
+                <div class="v2-table-wrapper">
+                    <table class="v2-table" id="v2-prod-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 68px; cursor: pointer;" onclick="sortTab1ProductTable('rank')">排名 ↕</th>
+                                <th style="width: 105px;">分类归属</th>
+                                <th style="width: 145px; cursor: pointer;" onclick="sortTab1ProductTable('shop')">品牌 / 店铺 ↕</th>
+                                <th style="width: 130px; cursor: pointer;" onclick="sortTab1ProductTable('itemId')">商品 ID ↕</th>
+                                <th style="width: 240px;">商品主图与标题 (悬停放大)</th>
+                                <th style="width: 115px; cursor: pointer;" onclick="sortTab1ProductTable('matched_sku_count')">包含 SKU 数 ↕</th>
+                                <th style="width: 215px; cursor: pointer;" onclick="sortTab1ProductTable('min_price')">最低~最高价格段 (1.8m) ↕</th>
+                                <th style="width: 110px; cursor: pointer;" onclick="sortTab1ProductTable('max_price')">最高价 ↕</th>
+                                <th style="width: 85px;">厚度区间</th>
+                                <th style="width: 185px; cursor: pointer;" onclick="sortTab1ProductTable('up_count')">较上期SKU涨跌分布 ↕</th>
+                                <th style="width: 135px;">符合条件 SKU 详情</th>
+                                <th style="width: 72px;">天猫</th>
+                            </tr>
+                        </thead>
+                        <tbody id="v2-prod-tbody">
+            `;
+
+            displayed.forEach(r => {
+                const isExpanded = window.tab1ProdExpandAll || window.tab1ExpandedProdIds.has(r.itemId);
+                const priceRangeStr = (r.min_price && r.max_price)
+                    ? (Math.abs(r.min_price - r.max_price) < 0.01 ? `¥${r.min_price}` : `¥${r.min_price} ~ ¥${r.max_price}`)
+                    : '无报价';
+                const skuCountLabel = (r.matched_sku_count < r.total_sku_count)
+                    ? `${r.matched_sku_count} / ${r.total_sku_count} 个`
+                    : `${r.matched_sku_count} 个 SKU`;
+
+                const trendChips = [];
+                if (r.up_count > 0) trendChips.push(`<span class="agg-trend-chip agg-chip-up">📈${r.up_count}涨</span>`);
+                if (r.down_count > 0) trendChips.push(`<span class="agg-trend-chip agg-chip-down">📉${r.down_count}降</span>`);
+                if (r.same_count > 0) trendChips.push(`<span class="agg-trend-chip agg-chip-same">➖${r.same_count}平</span>`);
+                if (r.new_count > 0) trendChips.push(`<span class="agg-trend-chip agg-chip-new">🆕${r.new_count}新</span>`);
+                const avgDiffHtml = (r.avg_diff !== null && r.avg_diff !== 0)
+                    ? `<div class="agg-price-range-sub">均变动: <b style="color:${r.avg_diff > 0 ? '#f87171' : '#34d399'};">${r.avg_diff > 0 ? '+' : ''}¥${r.avg_diff}</b></div>`
+                    : '';
+
+                const closedLabel = `🔎 查看SKU (${r.matched_sku_count}) ▾`;
+                const openLabel = `🔼 收起SKU (${r.matched_sku_count})`;
+
+                // 渲染展开后的 SKU 明细子表
+                const matchedSubRows = r.matchedSkus.map((s, sIdx) => {
+                    const origVal = s.orig || s.origin_price || null;
+                    const disc = (origVal && s.price && origVal > s.price) ? Math.round((1 - s.price / origVal) * 100) : 0;
+                    return `
+                        <tr>
+                            <td style="width: 42px; color: #64748b; text-align: center;">${sIdx + 1}</td>
+                            <td style="width: 72px;">${s.height ? `<span class="sku-height-badge-clickable" onclick="quickFillHeightFilter(${s.height}, event)" title="点击填入厚度筛选">${s.height}cm</span>` : '<span style="color:#64748b;">-</span>'}</td>
+                            <td><span style="color: #f1f5f9; font-weight: 500;">${escapeHtml(s.name)}</span></td>
+                            <td style="width: 145px;">
+                                <button class="sku-price-anchor-btn" onclick="quickFillSkuToFilters(${s.price}, ${s.height !== null && s.height !== undefined ? s.height : 'null'}, '${escapeJs(s.name)}', '${escapeJs(r.shop)}', '${escapeJs(r.title)}', '${r.unique_id}')" title="点击将此 SKU 价格与厚度填入顶部筛选">
+                                    ￥${s.price !== null && s.price !== undefined ? Number(s.price).toFixed(2) : '无报价'} <span class="sku-anchor-tag">🎯筛选</span>
+                                </button>
+                            </td>
+                            <td style="width: 215px;">${renderSkuPriceDiffBadge(s)}</td>
+                            <td style="width: 120px; color: #94a3b8; font-family: ui-monospace, monospace;">
+                                ${origVal ? `<span style="text-decoration: line-through;">¥${origVal}</span>` : '-'}
+                                ${disc > 0 ? `<span class="v2-badge-discount" style="margin-left: 4px;">-${disc}%</span>` : ''}
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+
+                let otherSkusDrawerHtml = '';
+                if (r.otherSkus && r.otherSkus.length > 0) {
+                    const otherSubRows = r.otherSkus.map((s, sIdx) => `
+                        <tr style="opacity: 0.72;">
+                            <td style="width: 42px; color: #64748b; text-align: center;">${sIdx + 1}</td>
+                            <td style="width: 72px;">${s.height ? `${s.height}cm` : '-'}</td>
+                            <td>${escapeHtml(s.name)}</td>
+                            <td style="width: 145px; font-family: ui-monospace, monospace;">￥${s.price !== null && s.price !== undefined ? Number(s.price).toFixed(2) : '无报价'}</td>
+                            <td style="width: 215px;">${renderSkuPriceDiffBadge(s)}</td>
+                            <td style="width: 120px; color: #94a3b8;">${(s.orig || s.origin_price) ? '¥' + (s.orig || s.origin_price) : '-'}</td>
+                        </tr>
+                    `).join('');
+                    otherSkusDrawerHtml = `
+                        <div style="margin-top: 8px;">
+                            <button type="button" class="btn-export" data-count="${r.otherSkus.length}" onclick="toggleDrawerOtherSkus('${r.itemId}', this)" style="font-size: 11px; padding: 3px 10px; background: rgba(51,65,85,0.45); border: 1px solid #475569; color: #cbd5e1;">
+                                ▶ 查看该商品其余不符合当前筛选条件的 SKU (${r.otherSkus.length} 个)
+                            </button>
+                            <div id="agg-other-skus-${r.itemId}" style="display: none; margin-top: 6px;">
+                                <table class="agg-sub-table">
+                                    <tbody>${otherSubRows}</tbody>
+                                </table>
+                            </div>
+                        </div>
+                    `;
+                }
+
+                html += `
+                    <tr class="agg-prod-row ${isExpanded ? 'expanded' : ''}" id="agg-row-${r.itemId}" onclick="toggleProductSkuDrawer('${r.itemId}', event)">
+                        <td style="text-align: center; font-family: ui-monospace, monospace;">
+                            <div style="font-weight: 800; color: #e2e8f0; font-size: 13px;">#${r.rank}</div>
+                            <div style="font-size: 10px; color: #64748b;">${r.prev_rank ? '上期#' + r.prev_rank : '新上榜'}</div>
+                        </td>
+                        <td style="text-align: center; white-space: nowrap;">
+                            ${renderLifecycleTag(r.product.lifecycle_status, r.rank_change_text, r.rank, r.is_company)}
+                        </td>
+                        <td title="${escapeHtml(r.shop)}">
+                            <b style="color: #fff;">${escapeHtml(r.shop)}</b>
+                        </td>
+                        <td onclick="event.stopPropagation()">
+                            <div class="item-id-cell-box">
+                                <a href="${r.link}" target="_blank" rel="noopener noreferrer" class="item-id-jump-link" title="直达天猫详情页 (ID: ${r.itemId})">
+                                    <span class="id-jump-icon">🛒</span>
+                                    <span>${r.itemId}</span>
+                                    <span class="id-external-arrow">↗</span>
+                                </a>
+                                <button class="item-id-copy-btn" onclick="copyItemId('${r.itemId}', event)" title="复制商品ID: ${r.itemId}">📋</button>
+                            </div>
+                        </td>
+                        <td title="${escapeHtml(r.title)}">
+                            <div style="display: flex; align-items: center; gap: 8px; overflow: hidden;">
+                                <img src="${r.main_img_url}"
+                                     class="thumb-img-trigger"
+                                     onmouseenter="handleCardThumbEnter(event, '${escapeJs(r.main_img_url)}', '', '${escapeJs(r.title)}', '${escapeJs(r.shop)}', 'No.${r.rank}')"
+                                     onmousemove="handleThumbMove(event)"
+                                     onmouseleave="handleThumbLeave()"
+                                     onerror="this.src='https://img.alicdn.com/bao/uploaded/i2/item_pic.jpg'">
+                                <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #f1f5f9;">${escapeHtml(r.title)}</span>
+                            </div>
+                        </td>
+                        <td style="text-align: center;">
+                            <span class="agg-sku-count-pill" title="符合当前筛选条件 ${r.matched_sku_count} 个 / 全商品共 ${r.total_sku_count} 个 1.8m SKU">${skuCountLabel}</span>
+                        </td>
+                        <td>
+                            <div class="agg-price-range-main">${priceRangeStr}</div>
+                            <div class="agg-price-range-sub">中位 ¥${r.median_price} · 均 ¥${r.mean_price}</div>
+                        </td>
+                        <td style="font-family: ui-monospace, monospace; color: #fbbf24; font-weight: 700;">
+                            ${r.max_price ? '¥' + r.max_price : '-'}
+                        </td>
+                        <td>
+                            <span class="v2-badge-height">${r.height_display}</span>
+                        </td>
+                        <td>
+                            <div>${trendChips.join('') || '<span style="color:#64748b;font-size:11px;">-</span>'}</div>
+                            ${avgDiffHtml}
+                        </td>
+                        <td style="text-align: center;">
+                            <button type="button"
+                                    class="agg-expand-btn ${isExpanded ? 'open' : ''}"
+                                    id="agg-btn-${r.itemId}"
+                                    data-closed-label="${closedLabel}"
+                                    data-open-label="${openLabel}"
+                                    onclick="toggleProductSkuDrawer('${r.itemId}', event)">
+                                ${isExpanded ? openLabel : closedLabel}
+                            </button>
+                        </td>
+                        <td onclick="event.stopPropagation()" style="text-align: center;">
+                            <a href="${r.link}" target="_blank" rel="noopener noreferrer" class="btn-export" style="font-size: 11px; padding: 2px 7px; text-decoration: none; display: inline-block;">天猫 ↗</a>
+                        </td>
+                    </tr>
+                    <tr class="agg-drawer-row" id="agg-drawer-${r.itemId}" data-item-id="${r.itemId}" style="display: ${isExpanded ? 'table-row' : 'none'};">
+                        <td colspan="12">
+                            <div class="agg-drawer-box">
+                                <div class="agg-drawer-head">
+                                    <div>
+                                        <b style="color: #38bdf8;">📋 商品ID ${r.itemId}</b> · ${escapeHtml(r.shop)} ·
+                                        符合当前筛选条件的 1.8m SKU 共 <b style="color: #34d399;">${r.matched_sku_count}</b> 个
+                                        （价格段 <b style="color: #34d399;">${priceRangeStr}</b>，中位价 ¥${r.median_price}）
+                                    </div>
+                                    <button type="button" class="btn-export" style="font-size: 11px; padding: 2px 8px;" onclick="toggleProductSkuDrawer('${r.itemId}', event)">收起 ▲</button>
+                                </div>
+                                <table class="agg-sub-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 42px; text-align: center;">#</th>
+                                            <th style="width: 72px;">厚度</th>
+                                            <th>1800mm×2000mm 具体 SKU 款型名称</th>
+                                            <th style="width: 145px;">活动到手价</th>
+                                            <th style="width: 215px;">较上期涨跌对比</th>
+                                            <th style="width: 120px;">优惠前原价</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        ${matchedSubRows}
+                                    </tbody>
+                                </table>
+                                ${otherSkusDrawerHtml}
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            html += `
+                        </tbody>
+                    </table>
+                </div>
+            `;
+
+            if (totalProdCount > window.tab1ProdRenderLimit) {
+                html += `
+                    <div class="load-more-bar" style="margin-top: 10px;">
+                        <div class="load-more-info">
+                            已渲染 <b>${displayed.length}</b> 款产品 (共 <b>${totalProdCount}</b> 款符合条件的产品)
+                        </div>
+                        <div class="load-more-actions">
+                            <button class="btn-load-more" onclick="loadMoreTab1Products(60)">👇 继续加载 60 款产品</button>
+                            <button class="btn-load-all" onclick="loadMoreTab1Products(99999)">⚡ 显示全部 (${totalProdCount}款)</button>
+                        </div>
+                    </div>
+                `;
+            }
+
+            container.innerHTML = html;
+        }
+        """
+
+        if "function renderProductAggregatedTable(" not in content:
+            content = content.replace(
+                "function toggleTab1CardMode() {",
+                prod_agg_js + "\n        function toggleTab1CardMode() {",
+                1
+            )
+
+        # 升级 exportCurrentCSV 支持产品ID聚合导出
+        old_export_head = """        function exportCurrentCSV() {
+            const list = window._LAST_FILTERED || [];
+            if (list.length === 0) {
+                alert('当前暂无筛选数据可供导出！');
+                return;
+            }
+
+            let csv = '\\uFEFF';"""
+
+        new_export_head = """        function exportCurrentCSV() {
+            const list = window._LAST_FILTERED || [];
+            if (list.length === 0) {
+                alert('当前暂无筛选数据可供导出！');
+                return;
+            }
+
+            let csv = '\\uFEFF';
+            if (window.tab1ViewType === 'product' && Array.isArray(window.tab1AggProductsCache) && window.tab1AggProductsCache.length > 0) {
+                csv += '排名,上期排名,分类归属,品牌店铺,商品ID,商品标题,命中SKU数,全款总SKU数,最低到手价(1.8m),最高到手价(1.8m),中位到手价,均价,厚度区间,涨价SKU数,降价SKU数,持平SKU数,新增SKU数,商品链接\\n';
+                window.tab1AggProductsCache.forEach(r => {
+                    const row = [
+                        r.rank,
+                        r.prev_rank || '新上榜',
+                        r.is_company ? '我方自营' : '市场竞品',
+                        `"${(r.shop || '').replace(/"/g, '""')}"`,
+                        `="${r.itemId}"`,
+                        `"${(r.title || '').replace(/"/g, '""')}"`,
+                        r.matched_sku_count,
+                        r.total_sku_count,
+                        r.min_price,
+                        r.max_price,
+                        r.median_price,
+                        r.mean_price,
+                        `"${r.height_display}"`,
+                        r.up_count,
+                        r.down_count,
+                        r.same_count,
+                        r.new_count,
+                        r.link
+                    ];
+                    csv += row.join(',') + '\\n';
+                });
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `床垫排行榜_产品ID聚合分析_${new Date().toISOString().slice(0, 10)}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+                return;
+            }"""
+
+        if "床垫排行榜_产品ID聚合分析_" not in content and old_export_head in content:
+            content = content.replace(old_export_head, new_export_head, 1)
+
         with open(target_file, "w", encoding="utf-8") as f:
             f.write(content)
         print(f"  ✅ 成功更新大屏 HTML: {os.path.basename(target_file)}")
