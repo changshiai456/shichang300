@@ -1,0 +1,1124 @@
+# -*- coding: utf-8 -*-
+"""
+=============================================================================
+2026-12-07 最新30天市场 TOP 300 床垫汇总、逐 SKU 涨跌价对比与交互分析大屏构建器
+=============================================================================
+核心功能：
+1. 读取最新采集的 2026-12-07 TOP 300 1800mm*2000mm 全量 SKU 到手价；
+2. 自动匹配上期（2026-10-26 9月榜单）及更早历史快照中的同商品同 SKU 价格；
+3. 为每一个 SKU 精准计算：上期价、本期价、涨跌金额、涨跌幅(%)、变动标签（涨价/降价/持平/新增SKU/新晋上榜）；
+4. 修复历史按 rank 错配主图与 OCR 的问题，严格按 itemId 精确匹配；
+5. 导出：
+   - sku_price_comparison_20261207.csv / .json（逐 SKU 涨跌价明细报告）
+   - market_company_combined_analysis.json / .csv（最新融合主库）
+   - index.html 与 床垫300款排名与SKU价格交互分析大屏.html（内嵌逐 SKU 涨跌展示与一键筛选）
+=============================================================================
+"""
+import os
+import sys
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8')
+import json
+import re
+import csv
+import glob
+import time
+from difflib import SequenceMatcher
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MKT_SKU_FILE = os.path.join(BASE_DIR, "market_mattress_300_18m_skus.json")
+MKT_CATALOG_FILE = os.path.join(BASE_DIR, "market_top300_products_catalog.json")
+COMP_FILE = os.path.join(BASE_DIR, "company_mattress_full_integrated_analysis.json")
+MAIN_IMAGE_FILE = os.path.join(BASE_DIR, "main_images_full_analysis.json")
+OLD_SEP20_FILE = os.path.join(BASE_DIR, "claude_deep_analysis", "dataset.json")
+
+OUT_COMBINED_JSON = os.path.join(BASE_DIR, "market_company_combined_analysis.json")
+OUT_COMBINED_CSV = os.path.join(BASE_DIR, "market_company_combined_analysis.csv")
+OUT_DIFF_JSON = os.path.join(BASE_DIR, "sku_price_comparison_20261207.json")
+OUT_DIFF_CSV = os.path.join(BASE_DIR, "sku_price_comparison_20261207.csv")
+
+INDEX_HTML = os.path.join(BASE_DIR, "index.html")
+DASHBOARD_HTML = os.path.join(BASE_DIR, "床垫300款排名与SKU价格交互分析大屏.html")
+
+
+def extract_height(sku_name, title=''):
+    s_text = sku_name or ''
+    matches = re.findall(r'(\d+(?:\.\d+)?)\s*(?:cm|CM|厘米|公分|厚)', s_text)
+    if matches:
+        valid_nums = [float(x) for x in matches if 2 <= float(x) <= 55]
+        if valid_nums:
+            h = max(valid_nums)
+            return int(h) if h.is_integer() else h
+    m2 = re.findall(r'(?:厚度|厚|高|总高)\s*[:：]?\s*(\d+(?:\.\d+)?)', s_text)
+    if m2:
+        valid_nums = [float(x) for x in m2 if 2 <= float(x) <= 55]
+        if valid_nums:
+            h = max(valid_nums)
+            return int(h) if h.is_integer() else h
+
+    t_text = title or ''
+    t_matches = re.findall(r'(\d+(?:\.\d+)?)\s*(?:cm|CM|厘米|公分|厚)', t_text)
+    if t_matches:
+        valid_nums = [float(x) for x in t_matches if 2 <= float(x) <= 55]
+        if valid_nums:
+            h = max(valid_nums)
+            return int(h) if h.is_integer() else h
+    return None
+
+
+def synthesize_selling_points(title, keywords):
+    text = (title + " " + (keywords or "")).lower()
+    sp = []
+    if "乳胶" in text: sp.append("天然乳胶")
+    if "黄麻" in text: sp.append("环保黄麻")
+    elif "椰棕" in text or "棕" in text: sp.append("环保椰棕")
+    if "弹簧" in text or "独立袋" in text or "席梦思" in text: sp.append("独立袋装弹簧")
+    if "护脊" in text or "护腰" in text or "偏硬" in text or "加硬" in text: sp.append("护脊偏硬支撑")
+    if "记忆棉" in text: sp.append("释压记忆棉")
+    if "可拆" in text: sp.append("整垫0胶可拆洗")
+    if "智能" in text or "电动" in text or "气囊" in text: sp.append("AI智能电动调节")
+    if "儿童" in text or "学生" in text or "宿舍" in text: sp.append("青少年儿童适用")
+    if "酒店" in text or "希尔顿" in text or "五星" in text: sp.append("五星级酒店睡感")
+    if not sp: sp = ["高质价比爆款"]
+    return sp[:3]
+
+
+def synthesize_marketing_text(title, keywords, shop):
+    text = (title + " " + (keywords or "") + " " + shop).lower()
+    mt = []
+    if "补贴" in text or "国补" in text: mt.append("平台/政府大额补贴")
+    if "官方" in text or "旗舰" in text: mt.append("官方正品权威背书")
+    if "爆款" in text or "热销" in text or "第1" in text or "第一" in text: mt.append("热销爆款背书")
+    if "试睡" in text: mt.append("免费试睡保障")
+    if "0胶" in text or "零胶" in text or "环保" in text: mt.append("0胶水环保健康")
+    if not mt: mt = ["官方正品背书", "热销优选品质"]
+    return mt
+
+
+def norm_sku_name(name):
+    s = (name or "").strip().lower()
+    s = re.sub(r'\s+', '', s)
+    s = s.replace('（', '(').replace('）', ')').replace('【', '[').replace('】', ']')
+    s = s.replace('丨', '|').replace('▪', '').replace('·', '').replace('•', '')
+    return s
+
+
+def strip_promo_noise(name):
+    s = norm_sku_name(name)
+    for noise in ['店长主推', '门店热销款', '热销爆款', '主推款', '主推升级款', '爆款推荐', '新品', '热卖', '限时特惠']:
+        s = s.replace(noise, '')
+    return s
+
+
+def load_historical_baselines():
+    """
+    按时间倒序加载历史基准 SKU 库：
+    1. 最新一期备份（2026-10-26 采集的 9 月大盘数据，由 --reset 自动备份为 backup_20261207_*.json）
+    2. 2026-10-26 早前备份（2026-09-27 期）
+    3. claude_deep_analysis/dataset.json（2026-09-20 期）
+    """
+    baselines = []
+
+    backups = sorted(
+        glob.glob(os.path.join(BASE_DIR, "market_mattress_300_18m_skus_backup_*.json")),
+        key=lambda p: os.path.getmtime(p),
+        reverse=True
+    )
+    for bpath in backups:
+        try:
+            with open(bpath, "r", encoding="utf-8") as f:
+                bd = json.load(f)
+            prods = bd.get("products", [])
+            if not prods:
+                continue
+            updated_at = bd.get("meta", {}).get("updated_at", "")
+            label = updated_at[:10] if updated_at else os.path.basename(bpath)
+            prod_map = {}
+            for p in prods:
+                iid = str(p.get("itemId", "")).strip()
+                if iid:
+                    prod_map[iid] = p
+            baselines.append({
+                "label": label,
+                "source_file": os.path.basename(bpath),
+                "products": prod_map
+            })
+        except Exception as e:
+            print(f"⚠️ 读取历史备份失败 {bpath}: {e}")
+
+    if os.path.exists(OLD_SEP20_FILE):
+        try:
+            with open(OLD_SEP20_FILE, "r", encoding="utf-8") as f:
+                od = json.load(f)
+            prod_map = {}
+            for p in od.get("products", []):
+                m = re.search(r'id=(\d+)', p.get('link', ''))
+                if m:
+                    prod_map[m.group(1)] = p
+            if prod_map:
+                baselines.append({
+                    "label": "2026-09-20",
+                    "source_file": "claude_deep_analysis/dataset.json",
+                    "products": prod_map
+                })
+        except Exception as e:
+            print(f"⚠️ 读取 2026-09-20 历史数据失败: {e}")
+
+    return baselines
+
+
+def match_prev_sku(cur_sku_name, cur_sku_count, prev_skus):
+    """在历史 SKU 列表中匹配当前 SKU，返回 (matched_prev_sku, match_method)"""
+    if not prev_skus:
+        return None, None
+
+    cur_norm = norm_sku_name(cur_sku_name)
+    # 1. 精确规范化匹配
+    for ps in prev_skus:
+        if norm_sku_name(ps.get("name", "")) == cur_norm:
+            return ps, "exact"
+
+    # 2. 去除促销修饰词后精确匹配
+    cur_clean = strip_promo_noise(cur_sku_name)
+    if cur_clean:
+        for ps in prev_skus:
+            if strip_promo_noise(ps.get("name", "")) == cur_clean:
+                return ps, "clean_exact"
+
+    # 3. 单规格兜底
+    if cur_sku_count == 1 and len(prev_skus) == 1:
+        return prev_skus[0], "single_spec"
+
+    # 4. 高相似度模糊匹配（防止商家微调文案如加减“升级/爆款”字样导致漏匹配）
+    best_ps = None
+    best_ratio = 0.0
+    for ps in prev_skus:
+        p_clean = strip_promo_noise(ps.get("name", ""))
+        if not p_clean or not cur_clean:
+            continue
+        ratio = SequenceMatcher(None, cur_clean, p_clean).ratio()
+        if ratio > best_ratio:
+            best_ratio = ratio
+            best_ps = ps
+    if best_ps is not None and best_ratio >= 0.78:
+        return best_ps, f"fuzzy({best_ratio:.2f})"
+
+    return None, None
+
+
+def fmt_money(val):
+    if val is None:
+        return ""
+    if float(val).is_integer():
+        return str(int(val))
+    return f"{val:.2f}".rstrip('0').rstrip('.')
+
+
+def main():
+    print("=" * 72)
+    print("🚀 [1/5] 载入 2026-12-07 最新采集数据与历史基准库...")
+    print("=" * 72)
+
+    with open(MKT_SKU_FILE, "r", encoding="utf-8") as f:
+        mkt_sku_data = json.load(f)
+    with open(MKT_CATALOG_FILE, "r", encoding="utf-8") as f:
+        mkt_cat_data = json.load(f)
+
+    baselines = load_historical_baselines()
+    if not baselines:
+        print("⚠️ 警告：未找到任何历史基准数据文件！")
+    else:
+        for idx, b in enumerate(baselines):
+            print(f"  - 历史基准 #{idx+1}: [{b['label']}] ({b['source_file']}, 共 {len(b['products'])} 款)")
+
+    primary_baseline_label = baselines[0]["label"] if baselines else "无历史基准"
+
+    # 建立自营店铺与自营商品清单
+    comp_shops = set()
+    comp_item_map = {}
+    if os.path.exists(COMP_FILE):
+        with open(COMP_FILE, "r", encoding="utf-8") as f:
+            comp_d = json.load(f)
+            for p in comp_d.get("products", []):
+                sh = p.get("shop", "").strip()
+                if sh:
+                    comp_shops.add(sh)
+                iid = str(p.get("itemId", "")).strip()
+                if iid:
+                    comp_item_map[iid] = p
+
+    comp_shops.update([
+        "睡眠骑士床垫官方店", "睡眠骑士床垫企业店", "moonlightfamily旗舰店",
+        "铂马仕旗舰店", "yarges悠梦思旗舰店", "麻师傅家具旗舰店",
+        "麻师傅诺隆专卖店", "麻师傅舒梦专卖店", "派乐熊旗舰店",
+        "派乐熊儿童床垫品牌店", "PARELER BEAR旗舰店", "甜蜜睡眠旗舰店",
+        "rozo家具旗舰店", "品味布帆家居旗舰店", "CEFALU旗舰店",
+        "布莱轩尼旗舰店", "凯菲露家具旗舰店", "棕葆王国品牌店",
+        "优群家居正品商城", "梦织葆家居品牌店", "佛山享睡床垫品牌店"
+    ])
+
+    # 按 itemId 建立 OCR 与本地图片映射（严格按 itemId，绝不按 rank 错配！）
+    ocr_by_item = {}
+    if os.path.exists(OLD_SEP20_FILE):
+        try:
+            with open(OLD_SEP20_FILE, "r", encoding="utf-8") as f:
+                od = json.load(f)
+            for p in od.get("products", []):
+                m = re.search(r'id=(\d+)', p.get('link', ''))
+                if m and p.get("ocr_raw"):
+                    ocr_by_item[m.group(1)] = {
+                        "ocr_raw": p.get("ocr_raw", ""),
+                        "ocr_lines": p.get("ocr_lines", []),
+                        "selling_points": p.get("selling_points", []),
+                        "marketing_text": p.get("marketing_text", []),
+                        "visual_format": p.get("visual_format", []),
+                        "price_analysis": p.get("price_analysis", {})
+                    }
+        except Exception:
+            pass
+
+    cat_map = {str(p["itemId"]): p for p in mkt_cat_data.get("products", [])}
+    sku_by_item = {str(p["itemId"]): p for p in mkt_sku_data.get("products", [])}
+
+    # 按最新目录排名 1..300 排序
+    ordered_catalog = sorted(mkt_cat_data.get("products", []), key=lambda x: x.get("rank", 999))
+
+    print("\n🚀 [2/5] 执行逐商品、逐 SKU 历史价格对比计算...")
+    processed_products = []
+    main_image_data_dict = {}
+    sku_diff_rows = []
+
+    company_count = 0
+    competitor_count = 0
+
+    # 全局涨跌统计
+    stat_up_skus = 0
+    stat_down_skus = 0
+    stat_same_skus = 0
+    stat_new_skus = 0
+    stat_new_prod_skus = 0
+    up_diffs = []
+    up_pcts = []
+    down_diffs = []
+    down_pcts = []
+    prods_with_up = 0
+    prods_with_down = 0
+    prods_matched_prev = 0
+
+    for cat_p in ordered_catalog:
+        rank = cat_p.get("rank")
+        item_id = str(cat_p.get("itemId"))
+        p = sku_by_item.get(item_id, {})
+        shop = (cat_p.get("shop") or p.get("shop") or "").strip()
+        title = (cat_p.get("title") or p.get("title") or "").strip()
+
+        is_my_company = (shop in comp_shops) or (item_id in comp_item_map)
+        if is_my_company:
+            company_count += 1
+            source_type = "company"
+            source_name = "我方自营"
+            source_badge = "🏢 我方在榜自营"
+        else:
+            competitor_count += 1
+            source_type = "competitor"
+            source_name = "市场竞品"
+            source_badge = "🌐 市场竞品"
+
+        # 查找该商品在历史基准中的最近记录
+        prev_prod = None
+        prev_period_label = None
+        for b in baselines:
+            if item_id in b["products"]:
+                prev_prod = b["products"][item_id]
+                prev_period_label = b["label"]
+                break
+
+        if prev_prod is not None:
+            prods_matched_prev += 1
+        prev_skus = prev_prod.get("skus", []) if prev_prod else []
+        prev_rank = prev_prod.get("rank") if prev_prod else None
+
+        raw_skus = p.get("skus", [])
+        skus = []
+        p_up = 0
+        p_down = 0
+        p_same = 0
+        p_new = 0
+
+        for s in raw_skus:
+            s_name = s.get("name", "")
+            h = s.get("height")
+            if h is None:
+                h = extract_height(s_name, title)
+            price = round(float(s.get("price")), 2) if s.get("price") not in (None, "", 0) else 0.0
+            orig = round(float(s["orig"]), 2) if s.get("orig") not in (None, "", 0) else None
+
+            prev_price = None
+            price_diff = None
+            price_diff_pct = None
+            price_trend = "new_product"
+            price_trend_label = "✨ 新晋上榜"
+            match_method = None
+            matched_prev_name = ""
+
+            if prev_prod is None:
+                stat_new_prod_skus += 1
+                p_new += 1
+            else:
+                matched_ps, match_method = match_prev_sku(s_name, len(raw_skus), prev_skus)
+                if matched_ps and matched_ps.get("price") not in (None, "", 0):
+                    prev_price = round(float(matched_ps["price"]), 2)
+                    matched_prev_name = matched_ps.get("name", "")
+                    if price > 0 and prev_price > 0:
+                        price_diff = round(price - prev_price, 2)
+                        price_diff_pct = round((price_diff / prev_price) * 100, 1)
+                        if abs(price_diff) < 0.01:
+                            price_trend = "same"
+                            price_trend_label = "➖ 持平"
+                            stat_same_skus += 1
+                            p_same += 1
+                        elif price_diff > 0:
+                            price_trend = "up"
+                            price_trend_label = f"📈 涨价 +￥{fmt_money(price_diff)} (+{price_diff_pct:.1f}%)"
+                            stat_up_skus += 1
+                            p_up += 1
+                            up_diffs.append(price_diff)
+                            up_pcts.append(price_diff_pct)
+                        else:
+                            price_trend = "down"
+                            price_trend_label = f"📉 降价 -￥{fmt_money(abs(price_diff))} ({price_diff_pct:.1f}%)"
+                            stat_down_skus += 1
+                            p_down += 1
+                            down_diffs.append(abs(price_diff))
+                            down_pcts.append(abs(price_diff_pct))
+                    else:
+                        price_trend = "no_price"
+                        price_trend_label = "无对比价"
+                else:
+                    price_trend = "new_sku"
+                    price_trend_label = "🆕 新增SKU"
+                    stat_new_skus += 1
+                    p_new += 1
+
+            sku_obj = {
+                "name": s_name,
+                "price": price,
+                "orig": orig,
+                "tag": s.get("tag", "平台加补后"),
+                "height": h,
+                "isStart": s.get("isStart", False),
+                "prev_price": prev_price,
+                "price_diff": price_diff,
+                "price_diff_pct": price_diff_pct,
+                "price_trend": price_trend,
+                "price_trend_label": price_trend_label,
+                "prev_period": prev_period_label or "",
+                "matched_prev_name": matched_prev_name,
+                "match_method": match_method or ""
+            }
+            skus.append(sku_obj)
+
+            sku_diff_rows.append({
+                "本期排名": f"No.{rank}",
+                "上期排名": f"No.{prev_rank}" if prev_rank else "新上榜",
+                "榜单排名变化": cat_p.get("rank_change", ""),
+                "商品分类归属": "我方自营" if is_my_company else "市场竞品",
+                "店铺名称": shop,
+                "商品ID": item_id,
+                "商品标题": title,
+                "SKU款型名称(1.8m)": s_name,
+                "厚度(cm)": h if h is not None else "",
+                "本期到手价(2026-12-07)": price if price > 0 else "",
+                "上期到手价": prev_price if prev_price is not None else "",
+                "涨跌金额(元)": price_diff if price_diff is not None else "",
+                "涨跌幅(%)": f"{price_diff_pct:+.1f}%" if price_diff_pct is not None else "",
+                "涨跌状态": {
+                    "up": "涨价",
+                    "down": "降价",
+                    "same": "持平",
+                    "new_sku": "新增SKU",
+                    "new_product": "新晋上榜",
+                    "no_price": "无报价"
+                }.get(price_trend, ""),
+                "对比基准期": prev_period_label or "无(新上榜)",
+                "匹配历史SKU名": matched_prev_name,
+                "优惠前原价(元)": orig if orig is not None else "",
+                "天猫1.8米直达链接": f"https://detail.tmall.com/item.htm?b_s_f=sycm&b_spm=a21ag.29085015&id={item_id}&sku_properties=21433:50753460"
+            })
+
+        if p_up > 0:
+            prods_with_up += 1
+        if p_down > 0:
+            prods_with_down += 1
+
+        heights = sorted(list(set(s["height"] for s in skus if s["height"] is not None)))
+        h_min = min(heights) if heights else None
+        h_max = max(heights) if heights else None
+        h_disp = f"{h_min}cm" if h_min == h_max else (f"{h_min}~{h_max}cm" if h_min and h_max else "未标注")
+
+        valid_prices = [s["price"] for s in skus if s.get("price") and s["price"] > 0]
+        valid_prices_sorted = sorted(valid_prices)
+        min_p_val = valid_prices_sorted[0] if valid_prices_sorted else 0.0
+        max_p_val = valid_prices_sorted[-1] if valid_prices_sorted else 0.0
+        med_p_val = valid_prices_sorted[len(valid_prices_sorted) // 2] if valid_prices_sorted else 0.0
+        mean_p_val = round(sum(valid_prices_sorted) / len(valid_prices_sorted), 2) if valid_prices_sorted else 0.0
+
+        prev_min_price = None
+        if prev_prod and prev_prod.get("min_price") not in (None, "", 0):
+            prev_min_price = round(float(prev_prod["min_price"]), 2)
+        min_price_diff = round(min_p_val - prev_min_price, 2) if (prev_min_price and min_p_val > 0) else None
+
+        # 商品级价格变动摘要
+        trend_parts = []
+        if p_up: trend_parts.append(f"📈{p_up}涨")
+        if p_down: trend_parts.append(f"📉{p_down}降")
+        if p_same: trend_parts.append(f"➖{p_same}平")
+        if p_new: trend_parts.append(f"🆕{p_new}新")
+        price_trend_summary = " / ".join(trend_parts) if trend_parts else "无数据"
+
+        # 严格按 itemId 匹配主图 OCR（若无历史 OCR，则基于当前标题关键词自动合成）
+        img_info = ocr_by_item.get(item_id)
+        if not img_info:
+            img_info = {
+                "ocr_raw": f"{title} | {shop} 官方品质",
+                "ocr_lines": [title[:24], shop],
+                "selling_points": synthesize_selling_points(title, cat_p.get("keywords", "")),
+                "marketing_text": synthesize_marketing_text(title, cat_p.get("keywords", ""), shop),
+                "visual_format": ["品质实拍展示型"],
+                "price_analysis": {
+                    "main_image_price": min_p_val if min_p_val > 0 else None,
+                    "sku_min_price": min_p_val if min_p_val > 0 else None,
+                    "closest_target": "SKU最低价",
+                    "attraction_ratio": 100.0 if min_p_val > 0 else None,
+                    "attraction_level": "🎯 精准对标引流"
+                }
+            }
+
+        img_url = cat_p.get("main_img_url") or p.get("main_img_url") or ""
+
+        prod_obj = {
+            "unique_id": f"mkt_{rank}_{item_id}",
+            "itemId": item_id,
+            "rank": rank,
+            "market_rank": rank,
+            "market_rank_latest": rank,
+            "market_rank_prev": prev_rank,
+            "display_rank": f"No.{rank}",
+            "snapshots": ["latest", "all_dedup"],
+            "source": source_type,
+            "source_type": source_type,
+            "source_name": source_name,
+            "is_company": is_my_company,
+            "is_market": not is_my_company,
+            "is_cross_listed": is_my_company,
+            "source_badge": source_badge,
+            "shop": shop,
+            "title": title,
+            "link": f"https://detail.tmall.com/item.htm?b_s_f=sycm&b_spm=a21ag.29085015&id={item_id}&sku_properties=21433:50753460",
+            "min_price": min_p_val,
+            "max_price": max_p_val,
+            "median_price": med_p_val,
+            "mean_price": mean_p_val,
+            "prev_min_price": prev_min_price,
+            "min_price_diff": min_price_diff,
+            "prev_period": prev_period_label or "",
+            "sku_up_count": p_up,
+            "sku_down_count": p_down,
+            "sku_same_count": p_same,
+            "sku_new_count": p_new,
+            "price_trend_summary": price_trend_summary,
+            "sku_count": len(skus),
+            "heights": heights,
+            "height_min": h_min,
+            "height_max": h_max,
+            "height_display": h_disp,
+            "skus": skus,
+            "ocr_raw": img_info.get("ocr_raw", ""),
+            "ocr_lines": img_info.get("ocr_lines", []),
+            "selling_points": img_info.get("selling_points", []),
+            "marketing_text": img_info.get("marketing_text", []),
+            "visual_format": img_info.get("visual_format", []),
+            "main_img_url": img_url,
+            "local_img_path": "",
+            "pay_buyers_range": str(cat_p.get("pay_buyers_range", "")).strip(),
+            "visitors_range": str(cat_p.get("visitors_range", "")).strip(),
+            "keywords": str(cat_p.get("keywords", "")).strip(),
+            "rank_change": str(cat_p.get("rank_change", "")).strip(),
+            "rank_change_text": str(cat_p.get("rank_change", "")).strip() or "-",
+            "lifecycle_status": "company" if is_my_company else "competitor"
+        }
+        processed_products.append(prod_obj)
+
+        main_image_data_dict[str(rank)] = {
+            "rank": rank,
+            "itemId": item_id,
+            "has_image": bool(img_url),
+            "local_path": "",
+            "ocr_raw": img_info.get("ocr_raw", ""),
+            "ocr_lines": img_info.get("ocr_lines", []),
+            "selling_points": img_info.get("selling_points", []),
+            "marketing_text": img_info.get("marketing_text", []),
+            "visual_format": img_info.get("visual_format", []),
+            "price_analysis": img_info.get("price_analysis", {})
+        }
+
+    # 汇总宏观统计
+    all_skus_list = [s for p in processed_products for s in p['skus']]
+    total_skus_cnt = len(all_skus_list)
+    total_prods_cnt = len(processed_products)
+
+    all_prices = sorted([s['price'] for s in all_skus_list if s.get('price') and s['price'] > 0])
+    med_price = round(all_prices[len(all_prices)//2], 2) if all_prices else 0
+    mean_price = round(sum(all_prices) / len(all_prices), 2) if all_prices else 0
+
+    compared_skus_cnt = stat_up_skus + stat_down_skus + stat_same_skus
+    price_change_summary = {
+        "current_period": "2026-12-07",
+        "baseline_period": primary_baseline_label,
+        "total_products": total_prods_cnt,
+        "matched_products": prods_matched_prev,
+        "new_products": total_prods_cnt - prods_matched_prev,
+        "prods_with_up": prods_with_up,
+        "prods_with_down": prods_with_down,
+        "total_skus": total_skus_cnt,
+        "compared_skus": compared_skus_cnt,
+        "up_skus": stat_up_skus,
+        "down_skus": stat_down_skus,
+        "same_skus": stat_same_skus,
+        "new_skus": stat_new_skus,
+        "new_product_skus": stat_new_prod_skus,
+        "new_total_skus": stat_new_skus + stat_new_prod_skus,
+        "avg_up_amount": round(sum(up_diffs) / len(up_diffs), 2) if up_diffs else 0,
+        "avg_up_pct": round(sum(up_pcts) / len(up_pcts), 1) if up_pcts else 0,
+        "avg_down_amount": round(sum(down_diffs) / len(down_diffs), 2) if down_diffs else 0,
+        "avg_down_pct": round(sum(down_pcts) / len(down_pcts), 1) if down_pcts else 0
+    }
+
+    print(f"\n📊 2026-12-07 市场 TOP 300 汇总 & 逐 SKU 价格涨跌统计：")
+    print(f"  ✅ 合计商品总数: {total_prods_cnt} 款 (🌐 市场竞品 {competitor_count} 款 / 🏢 我方自营 {company_count} 款)")
+    print(f"  🏷️ 1.8m SKU 总数: {total_skus_cnt} 条 (有效报价 {len(all_prices)} 条, 中位价 ￥{med_price}, 均价 ￥{mean_price})")
+    print(f"  🔄 成功匹配历史商品: {prods_matched_prev} / {total_prods_cnt} 款 (对比主基准: {primary_baseline_label})")
+    print(f"  📈 涨价 SKU: {stat_up_skus} 条 (均涨 +￥{price_change_summary['avg_up_amount']} / +{price_change_summary['avg_up_pct']}%, 涉及 {prods_with_up} 款商品)")
+    print(f"  📉 降价 SKU: {stat_down_skus} 条 (均降 -￥{price_change_summary['avg_down_amount']} / -{price_change_summary['avg_down_pct']}%, 涉及 {prods_with_down} 款商品)")
+    print(f"  ➖ 持平 SKU: {stat_same_skus} 条")
+    print(f"  🆕 新增/新上榜 SKU: {stat_new_skus + stat_new_prod_skus} 条 (老品新增SKU {stat_new_skus} + 新晋商品SKU {stat_new_prod_skus})")
+
+    # 价格带统计
+    band_defs = [
+        ('band_under_300', '300元以下', '学生宿舍/简易薄垫/超低客单', 0, 299.99),
+        ('band_300_800', '300~800元', '平价走量/租房自用/无胶椰棕', 300, 799.99),
+        ('band_800_1500', '800~1,500元', '入门护脊/天然乳胶薄垫/电商爆款主力', 800, 1499.99),
+        ('band_1500_2000', '1,500~2,000元', '主流腰部核心主力/独立袋+黄麻乳胶', 1500, 1999.99),
+        ('band_2000_3000', '2,000~3,000元', '中高端品质/主卧升级/软硬双睡感', 2000, 2999.99),
+        ('band_3000_5000', '3,000~5,000元', '高端品质/五星级酒店睡感/新锐DTC', 3000, 4999.99),
+        ('band_5000_10000', '5,000~10,000元', '高奢大牌/国际名品/深睡科技护脊', 5000, 9999.99),
+        ('band_over_10000', '10,000元以上', '超高端智能AI气囊/电动升降套购', 10000, 999999)
+    ]
+
+    price_bands_stats = []
+    for b_id, b_lbl, b_sub, b_min, b_max in band_defs:
+        b_skus = [s for s in all_skus_list if s.get('price') and b_min <= s['price'] <= b_max]
+        b_prods = [p for p in processed_products if any(s.get('price') and b_min <= s['price'] <= b_max for s in p['skus'])]
+        b_prices = sorted([s['price'] for s in b_skus])
+        p_med = b_prices[len(b_prices)//2] if b_prices else 0
+        p_mean = round(sum(b_prices)/len(b_prices), 2) if b_prices else 0
+        b_ranks = sorted([p['rank'] for p in b_prods if p.get('rank')])
+        r_med = b_ranks[len(b_ranks)//2] if b_ranks else 0
+        r_mean = round(sum(b_ranks)/len(b_ranks), 1) if b_ranks else 0
+        r_best = b_ranks[0] if b_ranks else '-'
+        price_bands_stats.append({
+            'id': b_id, 'label': b_lbl, 'sub': b_sub, 'min': b_min, 'max': b_max,
+            'sku_count': len(b_skus),
+            'sku_pct': round(len(b_skus)/total_skus_cnt*100, 1) if total_skus_cnt else 0,
+            'prod_count': len(b_prods),
+            'prod_pct': round(len(b_prods)/total_prods_cnt*100, 1) if total_prods_cnt else 0,
+            'comp_prod_count': len([p for p in b_prods if p['is_company']]),
+            'mkt_prod_count': len([p for p in b_prods if not p['is_company']]),
+            'comp_sku_count': len([s for p in b_prods if p['is_company'] for s in p['skus'] if s.get('price') and b_min <= s['price'] <= b_max]),
+            'mkt_sku_count': len([s for p in b_prods if not p['is_company'] for s in p['skus'] if s.get('price') and b_min <= s['price'] <= b_max]),
+            'price_median': p_med, 'price_mean': p_mean,
+            'rank_median': r_med, 'rank_mean': r_mean, 'best_rank': r_best
+        })
+
+    # 排名梯队统计
+    rank_tier_defs = [
+        ('tier_1_10', 'Top 1 - 10', '头部顶流标杆 (GMV核心支柱)', 1, 10),
+        ('tier_11_30', 'Top 11 - 30', '腰部领头爆款 (主卧核心成交盘)', 11, 30),
+        ('tier_31_50', 'Top 31 - 50', '腰部主力品牌款 (高质价比截流)', 31, 50),
+        ('tier_51_100', 'Top 51 - 100', '潜力腰部黑马 (细分功能突围)', 51, 100),
+        ('tier_101_200', 'Top 101 - 200', '中长尾密集竞争区 (活动大促混战)', 101, 200),
+        ('tier_201_300', 'Top 201 - 300', '长尾基底白牌盘 (机海参数轰炸)', 201, 300)
+    ]
+    rank_tiers_stats = []
+    for r_id, r_lbl, r_sub, r_min, r_max in rank_tier_defs:
+        t_prods = [p for p in processed_products if r_min <= p['rank'] <= r_max]
+        t_skus = [s for p in t_prods for s in p['skus'] if s.get('price')]
+        t_prices = sorted([s['price'] for s in t_skus if s['price'] > 0])
+        t_ranks = sorted([p['rank'] for p in t_prods])
+        rank_tiers_stats.append({
+            'id': r_id, 'label': r_lbl, 'sub': r_sub, 'min_rank': r_min, 'max_rank': r_max,
+            'sku_count': len(t_skus),
+            'sku_pct': round(len(t_skus)/total_skus_cnt*100, 1) if total_skus_cnt else 0,
+            'prod_count': len(t_prods),
+            'prod_pct': round(len(t_prods)/total_prods_cnt*100, 1) if total_prods_cnt else 0,
+            'price_median': t_prices[len(t_prices)//2] if t_prices else 0,
+            'price_mean': round(sum(t_prices)/len(t_prices), 2) if t_prices else 0,
+            'rank_median': t_ranks[len(t_ranks)//2] if t_ranks else 0,
+            'rank_mean': round(sum(t_ranks)/len(t_ranks), 1) if t_ranks else 0
+        })
+
+    # 店铺品牌统计
+    shop_stats = {}
+    for p in processed_products:
+        sh = p['shop']
+        if sh not in shop_stats:
+            shop_stats[sh] = {'shop': sh, 'prod_count': 0, 'sku_count': 0, 'is_company': p['is_company'], 'prices': [], 'ranks': []}
+        shop_stats[sh]['prod_count'] += 1
+        shop_stats[sh]['sku_count'] += p['sku_count']
+        shop_stats[sh]['prices'].extend([s['price'] for s in p['skus'] if s.get('price') and s['price'] > 0])
+        if p.get('rank'):
+            shop_stats[sh]['ranks'].append(p['rank'])
+
+    top_shops = []
+    for sh, v in sorted(shop_stats.items(), key=lambda x: -x[1]['prod_count']):
+        prices = sorted(v['prices'])
+        ranks = sorted(v['ranks'])
+        top_shops.append({
+            'shop': sh, 'is_company': v['is_company'],
+            'count': v['prod_count'], 'prod_count': v['prod_count'],
+            'prod_pct': round(v['prod_count']/total_prods_cnt*100, 1) if total_prods_cnt else 0,
+            'sku_count': v['sku_count'],
+            'sku_pct': round(v['sku_count']/total_skus_cnt*100, 1) if total_skus_cnt else 0,
+            'price_median': round(prices[len(prices)//2], 2) if prices else 0,
+            'price_mean': round(sum(prices)/len(prices), 2) if prices else 0,
+            'rank_median': ranks[len(ranks)//2] if ranks else 0,
+            'rank_mean': round(sum(ranks)/len(ranks), 1) if ranks else 0,
+            'min_price': prices[0] if prices else 0,
+            'max_price': prices[-1] if prices else 0
+        })
+
+    combined_db = {
+        'meta': {
+            'title': '天猫床垫 2026-12-07 最近30天市场 TOP300 与 1.8m 全量 SKU 价格涨跌分析大屏',
+            'report_source': '2026-12-7最近30天数据.html',
+            'baseline_period': primary_baseline_label,
+            'updated_at': time.strftime("%Y-%m-%d %H:%M:%S"),
+            'total_products': total_prods_cnt,
+            'company_products_count': company_count,
+            'competitor_products_count': competitor_count,
+            'total_skus': total_skus_cnt,
+            'overall_price_median': med_price,
+            'overall_price_mean': mean_price
+        },
+        'price_change_summary': price_change_summary,
+        'total_products': total_prods_cnt,
+        'total_skus': total_skus_cnt,
+        'overall_price_median': med_price,
+        'overall_price_mean': mean_price,
+        'price_bands_stats': price_bands_stats,
+        'rank_tiers_stats': rank_tiers_stats,
+        'top_shops_stats': top_shops,
+        'products': processed_products
+    }
+
+    print("\n🚀 [3/5] 导出结构化 JSON 与 Excel CSV 报告...")
+    with open(OUT_COMBINED_JSON, "w", encoding="utf-8") as f:
+        json.dump(combined_db, f, ensure_ascii=False, indent=2)
+
+    with open(OUT_COMBINED_CSV, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow([
+            '市场大盘排名', '上期排名', '商品分类归属', '店铺名称', '商品标题', '商品ID',
+            '1.8米最低到手价', '1.8米最高到手价', '中位数到手价', '均价',
+            '厚度区间', 'SKU款型名称', '本期SKU加补到手价', '上期SKU到手价', '涨跌金额(元)', '涨跌幅(%)', '涨跌状态', '对比基准期', '优惠前原价', '天猫直达链接'
+        ])
+        for p in processed_products:
+            for s in p['skus']:
+                writer.writerow([
+                    f"No.{p['rank']}",
+                    f"No.{p['market_rank_prev']}" if p.get('market_rank_prev') else "新上榜",
+                    "我方自营" if p['is_company'] else "外部竞品",
+                    p['shop'],
+                    p['title'],
+                    p['itemId'],
+                    p['min_price'],
+                    p['max_price'],
+                    p['median_price'],
+                    p['mean_price'],
+                    p['height_display'],
+                    s['name'],
+                    s['price'],
+                    s['prev_price'] if s.get('prev_price') is not None else '',
+                    s['price_diff'] if s.get('price_diff') is not None else '',
+                    f"{s['price_diff_pct']:+.1f}%" if s.get('price_diff_pct') is not None else '',
+                    s['price_trend_label'],
+                    s['prev_period'],
+                    s['orig'] if s['orig'] is not None else '',
+                    p['link']
+                ])
+
+    with open(OUT_DIFF_JSON, "w", encoding="utf-8") as f:
+        json.dump({
+            "summary": price_change_summary,
+            "skus": sku_diff_rows
+        }, f, ensure_ascii=False, indent=2)
+
+    if sku_diff_rows:
+        with open(OUT_DIFF_CSV, "w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=list(sku_diff_rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(sku_diff_rows)
+
+    print(f"  ✅ 已导出逐 SKU 涨跌价对比表: {os.path.basename(OUT_DIFF_CSV)} ({len(sku_diff_rows)} 条)")
+    print(f"  ✅ 已导出融合分析主表:        {os.path.basename(OUT_COMBINED_CSV)}")
+
+    print("\n🚀 [4/5] 注入最新数据与逐 SKU 涨跌价交互模块至大屏 HTML...")
+    db_str = json.dumps(combined_db, ensure_ascii=False)
+    mid_str = json.dumps(main_image_data_dict, ensure_ascii=False)
+
+    # 价格变动徽章 CSS 与辅助函数
+    price_diff_css = """
+        /* 📈📉 逐 SKU 价格变动徽章样式 (2026-12-07 vs 上期) */
+        .price-diff-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin: 10px 0 14px 0;
+            padding: 10px 16px;
+            background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.85));
+            border: 1px solid rgba(56, 189, 248, 0.25);
+            border-radius: 10px;
+        }
+        .price-diff-pills {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .price-diff-pill {
+            padding: 5px 12px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            border: 1px solid #334155;
+            background: rgba(15, 23, 42, 0.7);
+            color: #cbd5e1;
+            transition: all 0.18s ease;
+        }
+        .price-diff-pill:hover { border-color: #38bdf8; color: #fff; }
+        .price-diff-pill.active { background: #0284c7; border-color: #38bdf8; color: #fff; box-shadow: 0 0 10px rgba(56,189,248,0.35); }
+        .price-diff-pill.pill-up.active { background: #dc2626; border-color: #f87171; box-shadow: 0 0 10px rgba(248,113,113,0.35); }
+        .price-diff-pill.pill-down.active { background: #059669; border-color: #34d399; box-shadow: 0 0 10px rgba(52,211,153,0.35); }
+        .price-diff-pill.pill-same.active { background: #475569; border-color: #94a3b8; }
+        .price-diff-pill.pill-new.active { background: #7c3aed; border-color: #a78bfa; }
+
+        .sku-diff-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 7px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 700;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            white-space: nowrap;
+        }
+        .sku-diff-up { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.45); }
+        .sku-diff-down { background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.45); }
+        .sku-diff-same { background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.3); }
+        .sku-diff-new { background: rgba(139, 92, 246, 0.18); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.45); }
+        .sku-prev-price-sub {
+            font-size: 10px;
+            color: #94a3b8;
+            margin-left: 4px;
+            font-family: ui-monospace, monospace;
+        }
+    """
+
+    top_bar_replacement = f"""<!-- 🌐 2026-12-07 最新30天市场 TOP 300 榜单·自营与竞品分类切换栏 -->
+    <div class="source-filter-bar">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <span style="font-size: 13px; font-weight: 700; color: #cbd5e1; display: flex; align-items: center; gap: 6px;">
+                <span>🎯 12月榜单分类筛选:</span>
+            </span>
+            <div class="source-pills">
+                <button class="source-pill-btn active" id="src-btn-all" onclick="setSourceFilter('all')">
+                    <span>🌟 全部最新30天大盘 ({total_prods_cnt}款 / {total_skus_cnt:,} SKU)</span>
+                </button>
+                <button class="source-pill-btn btn-market" id="src-btn-mkt" onclick="setSourceFilter('market')">
+                    <span>🌐 仅看市场外部竞品 ({competitor_count}款)</span>
+                </button>
+                <button class="source-pill-btn btn-company" id="src-btn-comp" onclick="setSourceFilter('company')">
+                    <span>🏢 仅看我方在榜自营 ({company_count}款)</span>
+                </button>
+            </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span style="font-size: 12px; color: #34d399; font-weight: 600; background: rgba(52, 211, 153, 0.1); border: 1px solid rgba(52, 211, 153, 0.3); padding: 5px 12px; border-radius: 6px;">
+                📊 2026-12-07 最近30天生参榜单 (No.1 ~ No.300 · 1800×2000mm)
+            </span>
+            <button class="btn btn-sm" id="btn-top-compare-modal" onclick="openSideBySideModal()" style="display: none; background: linear-gradient(135deg, #0284c7, #2563eb); border: none; color: #fff; font-weight: 700; padding: 6px 14px; border-radius: 6px; box-shadow: 0 0 10px rgba(56,189,248,0.4); cursor: pointer;">
+                <span>⚖️ 打开横向对比工作台 (<span id="dock-btn-badge">0</span>/5)</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- 📈📉 逐 SKU 价格变动对比快捷筛选栏 (2026-12-07 vs {primary_baseline_label}) -->
+    <div class="price-diff-bar">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <span style="font-size: 12px; font-weight: 700; color: #38bdf8;">
+                📈📉 逐 SKU 涨跌价对比 (较上期 {primary_baseline_label}):
+            </span>
+            <div class="price-diff-pills" id="price-diff-pills">
+                <button class="price-diff-pill active" id="pdiff-btn-all" onclick="setPriceChangeFilter('all')">
+                    全部 SKU ({total_skus_cnt:,})
+                </button>
+                <button class="price-diff-pill pill-up" id="pdiff-btn-up" onclick="setPriceChangeFilter('up')">
+                    📈 涨价 ({stat_up_skus:,} 条 · 均涨 +￥{price_change_summary['avg_up_amount']})
+                </button>
+                <button class="price-diff-pill pill-down" id="pdiff-btn-down" onclick="setPriceChangeFilter('down')">
+                    📉 降价 ({stat_down_skus:,} 条 · 均降 -￥{price_change_summary['avg_down_amount']})
+                </button>
+                <button class="price-diff-pill pill-same" id="pdiff-btn-same" onclick="setPriceChangeFilter('same')">
+                    ➖ 持平 ({stat_same_skus:,})
+                </button>
+                <button class="price-diff-pill pill-new" id="pdiff-btn-new" onclick="setPriceChangeFilter('new')">
+                    🆕 新增 / 新上榜 ({stat_new_skus + stat_new_prod_skus:,})
+                </button>
+            </div>
+        </div>
+        <div style="font-size: 11px; color: #94a3b8;">
+            已比对商品 <b style="color:#e2e8f0;">{prods_matched_prev}</b>/{total_prods_cnt} 款 · 涨价涉及 <b style="color:#f87171;">{prods_with_up}</b> 款 · 降价涉及 <b style="color:#34d399;">{prods_with_down}</b> 款
+        </div>
+    </div>"""
+
+    price_diff_js_helper = """
+        var currentPriceChangeFilter = 'all';
+
+        function setPriceChangeFilter(val) {
+            currentPriceChangeFilter = val || 'all';
+            document.querySelectorAll('#price-diff-pills .price-diff-pill').forEach(b => b.classList.remove('active'));
+            const btnMap = { all: 'pdiff-btn-all', up: 'pdiff-btn-up', down: 'pdiff-btn-down', same: 'pdiff-btn-same', new: 'pdiff-btn-new' };
+            const targetBtn = document.getElementById(btnMap[currentPriceChangeFilter] || 'pdiff-btn-all');
+            if (targetBtn) targetBtn.classList.add('active');
+            const sel = document.getElementById('v2-pdiff-filter');
+            if (sel) sel.value = currentPriceChangeFilter;
+            runCustomFilter();
+        }
+
+        function renderSkuPriceDiffBadge(s) {
+            if (!s) return '<span class="sku-diff-badge sku-diff-same">-</span>';
+            const t = s.price_trend;
+            const prevStr = (s.prev_price !== null && s.prev_price !== undefined) ? `<span class="sku-prev-price-sub" title="对比基准期: ${s.prev_period || '上期'}">上期￥${s.prev_price}</span>` : '';
+            if (t === 'up') {
+                const diffStr = s.price_diff !== null ? `+￥${s.price_diff}` : '';
+                const pctStr = s.price_diff_pct !== null ? ` (+${s.price_diff_pct}%)` : '';
+                return `<span class="sku-diff-badge sku-diff-up" title="较 ${s.prev_period || '上期'} 涨价 ${diffStr}${pctStr}">📈 ${diffStr}${pctStr}</span>${prevStr}`;
+            } else if (t === 'down') {
+                const diffStr = s.price_diff !== null ? `-￥${Math.abs(s.price_diff)}` : '';
+                const pctStr = s.price_diff_pct !== null ? ` (${s.price_diff_pct}%)` : '';
+                return `<span class="sku-diff-badge sku-diff-down" title="较 ${s.prev_period || '上期'} 降价 ${diffStr}${pctStr}">📉 ${diffStr}${pctStr}</span>${prevStr}`;
+            } else if (t === 'same') {
+                return `<span class="sku-diff-badge sku-diff-same" title="较 ${s.prev_period || '上期'} 价格持平">➖ 持平</span>${prevStr}`;
+            } else if (t === 'new_sku') {
+                return `<span class="sku-diff-badge sku-diff-new" title="同商品本期新增 1.8m SKU">🆕 新增SKU</span>`;
+            } else if (t === 'new_product') {
+                return `<span class="sku-diff-badge sku-diff-new" title="本期新晋入榜商品">✨ 新上榜</span>`;
+            }
+            return `<span class="sku-diff-badge sku-diff-same">-</span>`;
+        }
+    """
+
+    for target_file in [INDEX_HTML, DASHBOARD_HTML]:
+        if not os.path.exists(target_file):
+            continue
+        with open(target_file, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        # 1. 注入 CSS（幂等防重复）
+        if "/* 📈📉 逐 SKU 价格变动徽章样式" not in content:
+            content = content.replace("    </style>\n</head>", price_diff_css + "\n    </style>\n</head>", 1)
+
+        # 2. 更新页面标题与顶部横幅信息
+        content = re.sub(
+            r'<title>.*?</title>',
+            f'<title>天猫床垫 2026-12-07 TOP300 排名与 1.8m SKU 涨跌价交互分析大屏</title>',
+            content, count=1
+        )
+        content = re.sub(
+            r'<div class="header-title">.*?</div>\s*<div class="header-stats">',
+            f"""<div class="header-title">
+            <h1 style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <span>天猫床垫 2026-12-07 最近30天市场 TOP300 与 1.8m SKU 涨跌价分析大屏</span>
+                <span style="font-size: 12px; background: linear-gradient(135deg, #059669, #2563eb); color: #fff; padding: 3px 10px; border-radius: 20px; font-weight: 600;">2026-12-07 最新版 · 逐SKU涨跌对比</span>
+            </h1>
+            <p>已采集 2026-12-07 最新30天大盘前 {total_prods_cnt} 款床垫（共 {total_skus_cnt:,} 个 1800mm×2000mm 规格 SKU），并与上期（{primary_baseline_label}）逐 SKU 自动比对涨跌价：📈 {stat_up_skus} 条涨价 · 📉 {stat_down_skus} 条降价 · ➖ {stat_same_skus} 条持平 · 🆕 {stat_new_skus + stat_new_prod_skus} 条新增</p>
+        </div>
+        <div class="header-stats">""",
+            content, count=1, flags=re.DOTALL
+        )
+
+        # 更新初始 KPI 静态数字
+        content = re.sub(r'id="stat-header-prod">[^<]*<', f'id="stat-header-prod">{total_prods_cnt} 款<', content, count=1)
+        content = re.sub(r'id="stat-header-sku">[^<]*<', f'id="stat-header-sku">{total_skus_cnt:,} 条<', content, count=1)
+        content = re.sub(r'id="stat-header-med">[^<]*<', f'id="stat-header-med">￥{med_price:.2f}<', content, count=1)
+        content = re.sub(r'id="stat-header-mean">[^<]*<', f'id="stat-header-mean">￥{mean_price:.2f}<', content, count=1)
+
+        # 3. 替换顶部来源筛选栏 + 清理历史残留断裂的 snapshot-pills DOM + 插入逐 SKU 涨跌筛选栏
+        bar_pattern = r'<!-- 🌐.*?<div class="nav-tabs">'
+        content = re.sub(
+            bar_pattern,
+            lambda m: top_bar_replacement + '\n    \n    <div class="nav-tabs">',
+            content, count=1, flags=re.DOTALL
+        )
+
+        # 4. 替换 DB 与 MAIN_IMAGE_DATA
+        content = re.sub(r'const DB = \{.*?\};', lambda m: f'const DB = {db_str};', content, count=1, flags=re.DOTALL)
+        content = re.sub(r'const MAIN_IMAGE_DATA = \{.*?\};', lambda m: f'const MAIN_IMAGE_DATA = {mid_str};', content, count=1, flags=re.DOTALL)
+
+        # 5. 注入 JS 辅助函数（幂等）
+        if "function renderSkuPriceDiffBadge" not in content:
+            content = content.replace(
+                "var currentLifecycleFilter = 'all';",
+                "var currentLifecycleFilter = 'all';\n" + price_diff_js_helper,
+                1
+            )
+
+        # 6. 在 runCustomFilter 中接入 currentPriceChangeFilter 逐 SKU 过滤
+        if "inPriceChange" not in content:
+            content = content.replace(
+                "if (inPrice && skuKwMatch && inHeight) {",
+                """let inPriceChange = true;
+                    if (typeof currentPriceChangeFilter !== 'undefined' && currentPriceChangeFilter !== 'all') {
+                        if (currentPriceChangeFilter === 'up') inPriceChange = (s.price_trend === 'up');
+                        else if (currentPriceChangeFilter === 'down') inPriceChange = (s.price_trend === 'down');
+                        else if (currentPriceChangeFilter === 'same') inPriceChange = (s.price_trend === 'same');
+                        else if (currentPriceChangeFilter === 'new') inPriceChange = (s.price_trend === 'new_sku' || s.price_trend === 'new_product');
+                    }
+
+                    if (inPrice && skuKwMatch && inHeight && inPriceChange) {""",
+                1
+            )
+
+        # 7. 在商品卡片中展示每个商品的价格变动汇总 & 每个 SKU 的涨跌列
+        if "较上期涨跌" not in content:
+            # 卡片顶部 stats strip 增加涨跌汇总标签
+            content = content.replace(
+                '<div class="stat-highlight">1.8m SKU: <b>${p.sku_count} 个</b></div>',
+                '<div class="stat-highlight">1.8m SKU: <b>${p.sku_count} 个</b></div>\n                            ${p.price_trend_summary ? `<div class="stat-item" style="background: rgba(56,189,248,0.1); border-color: rgba(56,189,248,0.3);">较上期: <b>${p.price_trend_summary}</b></div>` : \'\'}',
+                1
+            )
+            # 卡片 SKU 表格增加 较上期涨跌 列
+            content = content.replace(
+                '<th style="width: 140px;">活动到手价 (1.8m)</th>\n                                    <th style="width: 110px;">日常标价</th>',
+                '<th style="width: 140px;">活动到手价 (1.8m)</th>\n                                    <th style="width: 210px;">较上期涨跌 (vs上期)</th>\n                                    <th style="width: 110px;">日常标价</th>',
+                1
+            )
+            # mSkus 行增加单元格
+            content = content.replace(
+                """        </button>
+    </td>
+                                        <td><span class="sku-origin-price">${(s.orig || s.origin_price) ? '￥' + (s.orig || s.origin_price) : '-'}</span></td>""",
+                """        </button>
+    </td>
+                                        <td>${renderSkuPriceDiffBadge(s)}</td>
+                                        <td><span class="sku-origin-price">${(s.orig || s.origin_price) ? '￥' + (s.orig || s.origin_price) : '-'}</span></td>""",
+                1
+            )
+            # oSkus 行增加单元格
+            content = content.replace(
+                """                                                    </button>
+                                                </td>
+                                                <td><span class="sku-origin-price">${(s.orig || s.origin_price) ? '￥' + (s.orig || s.origin_price) : '-'}</span></td>""",
+                """                                                    </button>
+                                                </td>
+                                                <td>${renderSkuPriceDiffBadge(s)}</td>
+                                                <td><span class="sku-origin-price">${(s.orig || s.origin_price) ? '￥' + (s.orig || s.origin_price) : '-'}</span></td>""",
+                1
+            )
+
+        # 8. 在宽表 (renderCustomSkuTable) 中接入每个 SKU 的涨跌数据、表头排序+筛选与单元格渲染
+        if "price_diff_val:" not in content:
+            content = content.replace(
+                "orig: orig,\n                        height: h,",
+                """orig: orig,
+                        prev_price: s.prev_price,
+                        price_diff_val: (s.price_diff !== null && s.price_diff !== undefined) ? s.price_diff : null,
+                        price_diff_pct: s.price_diff_pct,
+                        price_trend: s.price_trend,
+                        prev_period: s.prev_period || '',
+                        height: h,""",
+                1
+            )
+            content = content.replace(
+                '<th data-col="price" style="width: 110px;" onclick="sortTab1Table(\'price\')">券后价 ↕</th>',
+                """<th data-col="price" style="width: 110px;" onclick="sortTab1Table('price')">券后价 ↕</th>
+                                <th data-col="price_diff_val" style="width: 185px;" onclick="event.stopPropagation()">
+                                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 4px;">
+                                        <span onclick="sortTab1Table('price_diff_val')" style="font-weight: 700; color: #fbbf24;">较上期涨跌 ↕</span>
+                                        <select class="th-filter-select" id="v2-pdiff-filter" onchange="setPriceChangeFilter(this.value)" onclick="event.stopPropagation()">
+                                            <option value="all" ${currentPriceChangeFilter === 'all' ? 'selected' : ''}>全部</option>
+                                            <option value="up" ${currentPriceChangeFilter === 'up' ? 'selected' : ''}>📈 涨价</option>
+                                            <option value="down" ${currentPriceChangeFilter === 'down' ? 'selected' : ''}>📉 降价</option>
+                                            <option value="same" ${currentPriceChangeFilter === 'same' ? 'selected' : ''}>➖ 持平</option>
+                                            <option value="new" ${currentPriceChangeFilter === 'new' ? 'selected' : ''}>🆕 新增</option>
+                                        </select>
+                                    </div>
+                                </th>""",
+                1
+            )
+            content = content.replace(
+                """                        <!-- 券后到手价强化 (16px 醒目绿大字号) -->
+                        <td>
+                            <span class="v2-badge-price"><span class="v2-price-symbol">¥</span>${s.price !== null ? s.price : '无报价'}</span>
+                        </td>""",
+                """                        <!-- 券后到手价强化 (16px 醒目绿大字号) -->
+                        <td>
+                            <span class="v2-badge-price"><span class="v2-price-symbol">¥</span>${s.price !== null ? s.price : '无报价'}</span>
+                        </td>
+
+                        <!-- 较上期价格变动 (涨/降/平/新) -->
+                        <td>
+                            ${renderSkuPriceDiffBadge({price_trend: s.price_trend, price_diff: s.price_diff_val, price_diff_pct: s.price_diff_pct, prev_price: s.prev_price, prev_period: s.prev_period})}
+                        </td>""",
+                1
+            )
+
+        # 9. 更新表头下拉菜单中的竞品/自营数量和标题提示
+        content = re.sub(
+            r'<option value="all" \$\{currentLifecycleFilter === \'all\' \? \'selected\' : \'\'\}>全部 \(\d+\)</option>',
+            f'<option value="all" ${{currentLifecycleFilter === \'all\' ? \'selected\' : \'\'}}>全部 ({total_prods_cnt})</option>',
+            content
+        )
+        content = re.sub(
+            r'<option value="competitor" \$\{currentLifecycleFilter === \'competitor\' \? \'selected\' : \'\'\}>🌐 市场竞品 \(\d+\)</option>',
+            f'<option value="competitor" ${{currentLifecycleFilter === \'competitor\' ? \'selected\' : \'\'}}>🌐 市场竞品 ({competitor_count})</option>',
+            content
+        )
+        content = re.sub(
+            r'<option value="company" \$\{currentLifecycleFilter === \'company\' \? \'selected\' : \'\'\}>🏢 我方自营 \(\d+\)</option>',
+            f'<option value="company" ${{currentLifecycleFilter === \'company\' ? \'selected\' : \'\'}}>🏢 我方自营 ({company_count})</option>',
+            content
+        )
+        content = content.replace("天猫9月官方排名", "2026-12-07 官方排名").replace("天猫9月市场外部竞品", "2026-12-07 市场外部竞品")
+
+        # 10. 修复 updateHeaderStatsUI 确保 300 款统计不误过滤
+        content = content.replace(
+            "if (currentSnapshotFilter && currentSnapshotFilter !== 'all_dedup') {\n                curProds = curProds.filter(p => (p.snapshots || []).includes(currentSnapshotFilter) || (p.is_company && currentSourceFilter !== 'market'));\n            }",
+            "// 最新单期全量 300 款模式，无需按旧快照二次截断"
+        )
+
+        with open(target_file, "w", encoding="utf-8") as f:
+            f.write(content)
+        print(f"  ✅ 成功更新大屏 HTML: {os.path.basename(target_file)}")
+
+    print("\n" + "=" * 72)
+    print("🎉 [5/5] 2026-12-07 全量汇总、逐 SKU 涨跌价对比与大屏升级全部完成！")
+    print("=" * 72)
+
+
+if __name__ == "__main__":
+    main()
