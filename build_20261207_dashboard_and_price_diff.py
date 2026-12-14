@@ -28,6 +28,7 @@ from difflib import SequenceMatcher
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MKT_SKU_FILE = os.path.join(BASE_DIR, "market_mattress_300_18m_skus.json")
 MKT_CATALOG_FILE = os.path.join(BASE_DIR, "market_top300_products_catalog.json")
+MKT_CATEGORY_FILE = os.path.join(BASE_DIR, "market_300_categories.json")
 COMP_FILE = os.path.join(BASE_DIR, "company_mattress_full_integrated_analysis.json")
 MAIN_IMAGE_FILE = os.path.join(BASE_DIR, "main_images_full_analysis.json")
 OLD_SEP20_FILE = os.path.join(BASE_DIR, "claude_deep_analysis", "dataset.json")
@@ -280,6 +281,20 @@ def main():
     cat_map = {str(p["itemId"]): p for p in mkt_cat_data.get("products", [])}
     sku_by_item = {str(p["itemId"]): p for p in mkt_sku_data.get("products", [])}
 
+    # 读取商品一/二/三级（叶子）类目库
+    category_by_item = {}
+    if os.path.exists(MKT_CATEGORY_FILE):
+        try:
+            with open(MKT_CATEGORY_FILE, "r", encoding="utf-8") as f:
+                cat_db = json.load(f)
+            for c in cat_db.get("products", []):
+                ciid = str(c.get("itemId", "")).strip()
+                if ciid:
+                    category_by_item[ciid] = c
+            print(f"  - 已载入商品一二三级类目库: {len(category_by_item)} 款 ({os.path.basename(MKT_CATEGORY_FILE)})")
+        except Exception as e:
+            print(f"  ⚠️ 读取类目库失败: {e}")
+
     # 按最新目录排名 1..300 排序
     ordered_catalog = sorted(mkt_cat_data.get("products", []), key=lambda x: x.get("rank", 999))
 
@@ -309,8 +324,17 @@ def main():
         rank = cat_p.get("rank")
         item_id = str(cat_p.get("itemId"))
         p = sku_by_item.get(item_id, {})
+        cat_p = cat_p
         shop = (cat_p.get("shop") or p.get("shop") or "").strip()
         title = (cat_p.get("title") or p.get("title") or "").strip()
+        cinfo = category_by_item.get(item_id, {})
+        root_cat_id = cinfo.get("root_category_id") or p.get("root_category_id") or ""
+        root_cat_name = cinfo.get("root_category_name") or p.get("root_category_name") or ""
+        parent_cat_id = cinfo.get("parent_category_id") or p.get("parent_category_id") or ""
+        parent_cat_name = cinfo.get("parent_category_name") or p.get("parent_category_name") or ""
+        leaf_cat_id = cinfo.get("leaf_category_id") or p.get("leaf_category_id") or ""
+        leaf_cat_name = cinfo.get("leaf_category_name") or p.get("leaf_category_name") or "未分类"
+        cat_path = cinfo.get("category_path") or p.get("category_path") or ""
 
         is_my_company = (shop in comp_shops) or (item_id in comp_item_map)
         if is_my_company:
@@ -423,6 +447,11 @@ def main():
                 "上期排名": f"No.{prev_rank}" if prev_rank else "新上榜",
                 "榜单排名变化": cat_p.get("rank_change", ""),
                 "商品分类归属": "我方自营" if is_my_company else "市场竞品",
+                "一级类目": root_cat_name,
+                "二级类目": parent_cat_name,
+                "叶子类目": leaf_cat_name,
+                "叶子类目ID": leaf_cat_id,
+                "完整类目路径": cat_path,
                 "店铺名称": shop,
                 "商品ID": item_id,
                 "商品标题": title,
@@ -512,6 +541,13 @@ def main():
             "is_market": not is_my_company,
             "is_cross_listed": is_my_company,
             "source_badge": source_badge,
+            "root_category_id": root_cat_id,
+            "root_category_name": root_cat_name,
+            "parent_category_id": parent_cat_id,
+            "parent_category_name": parent_cat_name,
+            "leaf_category_id": leaf_cat_id,
+            "leaf_category_name": leaf_cat_name,
+            "category_path": cat_path,
             "shop": shop,
             "title": title,
             "link": f"https://detail.tmall.com/item.htm?b_s_f=sycm&b_spm=a21ag.29085015&id={item_id}&sku_properties=21433:50753460",
@@ -697,6 +733,24 @@ def main():
             'max_price': prices[-1] if prices else 0
         })
 
+    # 类目分布统计（按叶子类目聚合）
+    cat_stats_map = {}
+    for p in processed_products:
+        cname = p.get('leaf_category_name') or '未分类'
+        if cname not in cat_stats_map:
+            cat_stats_map[cname] = {
+                'leaf_category_name': cname,
+                'leaf_category_id': p.get('leaf_category_id', ''),
+                'parent_category_name': p.get('parent_category_name', ''),
+                'root_category_name': p.get('root_category_name', ''),
+                'category_path': p.get('category_path', ''),
+                'prod_count': 0,
+                'sku_count': 0
+            }
+        cat_stats_map[cname]['prod_count'] += 1
+        cat_stats_map[cname]['sku_count'] += p.get('sku_count', 0)
+    category_stats = sorted(cat_stats_map.values(), key=lambda x: (-x['prod_count'], -x['sku_count']))
+
     combined_db = {
         'meta': {
             'title': '天猫床垫 2026-12-07 最近30天市场 TOP300 与 1.8m 全量 SKU 价格涨跌分析大屏',
@@ -711,6 +765,7 @@ def main():
             'overall_price_mean': mean_price
         },
         'price_change_summary': price_change_summary,
+        'category_stats': category_stats,
         'total_products': total_prods_cnt,
         'total_skus': total_skus_cnt,
         'overall_price_median': med_price,
@@ -725,10 +780,34 @@ def main():
     with open(OUT_COMBINED_JSON, "w", encoding="utf-8") as f:
         json.dump(combined_db, f, ensure_ascii=False, indent=2)
 
+    # 同步把类目字段回写至 market_mattress_300_18m_skus.json 与 market_top300_products_catalog.json
+    if category_by_item:
+        cat_fields = [
+            "root_category_id", "root_category_name",
+            "parent_category_id", "parent_category_name",
+            "leaf_category_id", "leaf_category_name", "category_path"
+        ]
+        for prod in mkt_sku_data.get("products", []):
+            ci = category_by_item.get(str(prod.get("itemId", "")))
+            if ci:
+                for cf in cat_fields:
+                    prod[cf] = ci.get(cf, "")
+        with open(MKT_SKU_FILE, "w", encoding="utf-8") as f:
+            json.dump(mkt_sku_data, f, ensure_ascii=False, indent=2)
+
+        for prod in mkt_cat_data.get("products", []):
+            ci = category_by_item.get(str(prod.get("itemId", "")))
+            if ci:
+                for cf in cat_fields:
+                    prod[cf] = ci.get(cf, "")
+        with open(MKT_CATALOG_FILE, "w", encoding="utf-8") as f:
+            json.dump(mkt_cat_data, f, ensure_ascii=False, indent=2)
+
     with open(OUT_COMBINED_CSV, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.writer(f)
         writer.writerow([
-            '市场大盘排名', '上期排名', '商品分类归属', '店铺名称', '商品标题', '商品ID',
+            '市场大盘排名', '上期排名', '商品分类归属', '一级类目', '二级类目', '叶子类目', '叶子类目ID', '完整类目路径',
+            '店铺名称', '商品标题', '商品ID',
             '1.8米最低到手价', '1.8米最高到手价', '中位数到手价', '均价',
             '厚度区间', 'SKU款型名称', '本期SKU加补到手价', '上期SKU到手价', '涨跌金额(元)', '涨跌幅(%)', '涨跌状态', '对比基准期', '优惠前原价', '天猫直达链接'
         ])
@@ -738,6 +817,11 @@ def main():
                     f"No.{p['rank']}",
                     f"No.{p['market_rank_prev']}" if p.get('market_rank_prev') else "新上榜",
                     "我方自营" if p['is_company'] else "外部竞品",
+                    p.get('root_category_name', ''),
+                    p.get('parent_category_name', ''),
+                    p.get('leaf_category_name', ''),
+                    p.get('leaf_category_id', ''),
+                    p.get('category_path', ''),
                     p['shop'],
                     p['title'],
                     p['itemId'],
@@ -838,6 +922,23 @@ def main():
         }
     """
 
+    # 生成叶子类目分布快捷筛选按钮 HTML
+    cat_pills_html_parts = [
+        f'<button class="cat-pill-btn active" data-cat="all" onclick="setCategoryFilter(\'all\')">全部类目 ({total_prods_cnt}款)</button>'
+    ]
+    for cs in category_stats:
+        cname = cs['leaf_category_name']
+        cnt = cs['prod_count']
+        cpath = cs.get('category_path') or cname
+        cid = cs.get('leaf_category_id') or ''
+        safe_cname = cname.replace("'", "\\'")
+        title_tip = f"{cpath} (叶子ID: {cid}) · 共 {cnt} 款 / {cs['sku_count']} 条SKU" if cid else f"{cname} · 共 {cnt} 款"
+        cat_pills_html_parts.append(
+            f'<button class="cat-pill-btn" data-cat="{cname}" onclick="setCategoryFilter(\'{safe_cname}\')" title="{title_tip}">{cname} ({cnt})</button>'
+        )
+    cat_pills_html = "\n                ".join(cat_pills_html_parts)
+    cat_covered_cnt = sum(1 for p in processed_products if p.get('leaf_category_id'))
+
     top_bar_replacement = f"""<!-- 🌐 2026-12-07 最新30天市场 TOP 300 榜单·自营与竞品分类切换栏 -->
     <div class="source-filter-bar">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -892,6 +993,18 @@ def main():
         </div>
         <div style="font-size: 11px; color: #94a3b8;">
             已比对商品 <b style="color:#e2e8f0;">{prods_matched_prev}</b>/{total_prods_cnt} 款 · 涨价涉及 <b style="color:#f87171;">{prods_with_up}</b> 款 · 降价涉及 <b style="color:#34d399;">{prods_with_down}</b> 款
+        </div>
+    </div>
+
+    <!-- 🏷️ 官方叶子类目分布快捷筛选栏 (v7.0 五重引擎采集覆盖 {cat_covered_cnt}/{total_prods_cnt} 款) -->
+    <div class="cat-filter-bar">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span style="font-size: 12px; font-weight: 700; color: #a78bfa; white-space: nowrap;">
+                🏷️ 商品叶子类目筛选 ({len(category_stats)} 类):
+            </span>
+            <div class="cat-pills" id="cat-filter-pills">
+                {cat_pills_html}
+            </div>
         </div>
     </div>"""
 
@@ -1836,6 +1949,199 @@ def main():
 
         if "床垫排行榜_产品ID聚合分析_" not in content and old_export_head in content:
             content = content.replace(old_export_head, new_export_head, 1)
+
+        # 12. 注入【商品一二三级类目】CSS、筛选逻辑、宽表/产品聚合表/卡片徽章及CSV类目列
+        cat_css = """
+        /* 🏷️ 官方类目分布快捷筛选与叶子类目徽章样式 */
+        .cat-filter-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin: 0 0 14px 0;
+            padding: 9px 16px;
+            background: linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(49, 46, 129, 0.28));
+            border: 1px solid rgba(167, 139, 250, 0.3);
+            border-radius: 10px;
+        }
+        .cat-pills {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        .cat-pill-btn {
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 11.5px;
+            font-weight: 600;
+            cursor: pointer;
+            border: 1px solid rgba(139, 92, 246, 0.35);
+            background: rgba(15, 23, 42, 0.72);
+            color: #ddd6fe;
+            transition: all 0.16s ease;
+            white-space: nowrap;
+        }
+        .cat-pill-btn:hover {
+            border-color: #a78bfa;
+            color: #fff;
+            background: rgba(124, 58, 237, 0.3);
+        }
+        .cat-pill-btn.active {
+            background: linear-gradient(135deg, #7c3aed, #4f46e5);
+            border-color: #c4b5fd;
+            color: #fff;
+            box-shadow: 0 0 10px rgba(139, 92, 246, 0.45);
+        }
+        .cat-leaf-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            padding: 2px 7px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 600;
+            background: rgba(139, 92, 246, 0.16);
+            color: #c4b5fd;
+            border: 1px solid rgba(139, 92, 246, 0.4);
+            white-space: nowrap;
+            cursor: pointer;
+        }
+        .cat-leaf-badge:hover {
+            background: rgba(139, 92, 246, 0.32);
+            color: #fff;
+        }
+        """
+        if "/* 🏷️ 官方类目分布快捷筛选与叶子类目徽章样式 */" not in content:
+            content = content.replace("    </style>\n</head>", cat_css + "\n    </style>\n</head>", 1)
+
+        cat_js_helper = """
+        var currentCategoryFilter = 'all';
+
+        function setCategoryFilter(catName, event) {
+            if (event) event.stopPropagation();
+            currentCategoryFilter = catName || 'all';
+            document.querySelectorAll('#cat-filter-pills .cat-pill-btn').forEach(b => {
+                b.classList.toggle('active', b.getAttribute('data-cat') === currentCategoryFilter);
+            });
+            runCustomFilter();
+        }
+
+        function renderCategoryBadge(leafName, catPath, leafId) {
+            const name = leafName || '未分类';
+            const tip = catPath ? `${catPath}${leafId ? ' (ID:' + leafId + ')' : ''} · 点击仅看此类目` : `${name} · 点击仅看此类目`;
+            return `<span class="cat-leaf-badge" onclick="setCategoryFilter('${escapeJs(name)}', event)" title="${escapeHtml(tip)}">🏷️ ${escapeHtml(name)}</span>`;
+        }
+        """
+        if "function setCategoryFilter(" not in content:
+            content = content.replace(
+                "var currentPriceChangeFilter = 'all';",
+                "var currentPriceChangeFilter = 'all';\n" + cat_js_helper,
+                1
+            )
+
+        # 在 runCustomFilter 中接入 currentCategoryFilter 过滤
+        if "currentCategoryFilter" not in content or "p.leaf_category_name || '未分类'" not in content:
+            content = content.replace(
+                "if (isTab1FavOnly) {\n                sourceProds = sourceProds.filter(p => favRankSet.has(p.unique_id || p.rank));\n            }",
+                """if (typeof currentCategoryFilter !== 'undefined' && currentCategoryFilter && currentCategoryFilter !== 'all') {
+                sourceProds = sourceProds.filter(p => (p.leaf_category_name || '未分类') === currentCategoryFilter);
+            }
+            if (isTab1FavOnly) {
+                sourceProds = sourceProds.filter(p => favRankSet.has(p.unique_id || p.rank));
+            }""",
+                1
+            )
+
+        # 在 SKU 宽表 (renderCustomSkuTable) 接入 leaf_category_name 列
+        if "leaf_category_name: p.leaf_category_name" not in content:
+            content = content.replace(
+                "shop: p.shop,\n                        itemId:",
+                """shop: p.shop,
+                        leaf_category_name: p.leaf_category_name || '未分类',
+                        leaf_category_id: p.leaf_category_id || '',
+                        category_path: p.category_path || '',
+                        itemId:""",
+                1
+            )
+            content = content.replace(
+                '<th data-col="shop" style="width: 140px;" onclick="sortTab1Table(\'shop\')">品牌 / 店铺 ↕</th>',
+                """<th data-col="leaf_category_name" style="width: 118px;" onclick="sortTab1Table('leaf_category_name')">叶子类目 ↕</th>
+                                <th data-col="shop" style="width: 140px;" onclick="sortTab1Table('shop')">品牌 / 店铺 ↕</th>""",
+                1
+            )
+            content = content.replace(
+                """                        <!-- 品牌 / 店铺 -->
+                        <td title="${escapeHtml(s.shop)}">""",
+                """                        <!-- 叶子类目 -->
+                        <td style="white-space: nowrap;">
+                            ${renderCategoryBadge(s.leaf_category_name, s.category_path, s.leaf_category_id)}
+                        </td>
+
+                        <!-- 品牌 / 店铺 -->
+                        <td title="${escapeHtml(s.shop)}">""",
+                1
+            )
+
+        # 在 产品ID聚合视图 (renderProductAggregatedTable) 接入 leaf_category_name 列
+        if "leaf_category_name: p.leaf_category_name || '未分类'" not in content or "sortTab1ProductTable('leaf_category_name')" not in content:
+            content = content.replace(
+                "shop: p.shop || '',\n                    title: p.title || '',",
+                """shop: p.shop || '',
+                    leaf_category_name: p.leaf_category_name || '未分类',
+                    leaf_category_id: p.leaf_category_id || '',
+                    parent_category_name: p.parent_category_name || '',
+                    root_category_name: p.root_category_name || '',
+                    category_path: p.category_path || '',
+                    title: p.title || '',""",
+                1
+            )
+            content = content.replace(
+                "<th style=\"width: 145px; cursor: pointer;\" onclick=\"sortTab1ProductTable('shop')\">品牌 / 店铺 ↕</th>",
+                """<th style="width: 118px; cursor: pointer;" onclick="sortTab1ProductTable('leaf_category_name')">叶子类目 ↕</th>
+                                <th style="width: 145px; cursor: pointer;" onclick="sortTab1ProductTable('shop')">品牌 / 店铺 ↕</th>""",
+                1
+            )
+            content = content.replace(
+                """                        <td title="${escapeHtml(r.shop)}">
+                            <b style="color: #fff;">${escapeHtml(r.shop)}</b>
+                        </td>""",
+                """                        <td style="white-space: nowrap;">
+                            ${renderCategoryBadge(r.leaf_category_name, r.category_path, r.leaf_category_id)}
+                        </td>
+                        <td title="${escapeHtml(r.shop)}">
+                            <b style="color: #fff;">${escapeHtml(r.shop)}</b>
+                        </td>""",
+                1
+            )
+            content = content.replace('<td colspan="12">', '<td colspan="13">', 1)
+
+        # 在商品卡片顶部 stats strip 展示类目徽章
+        if "p.leaf_category_name ? `<div class=\"stat-item\"" not in content:
+            content = content.replace(
+                '<div class="stat-highlight">1.8m SKU: <b>${p.sku_count} 个</b></div>',
+                '${p.leaf_category_name ? `<div class="stat-item" style="background: rgba(139,92,246,0.14); border-color: rgba(139,92,246,0.38); color: #ddd6fe;" title="${escapeHtml(p.category_path || p.leaf_category_name)}">类目: <b>${escapeHtml(p.leaf_category_name)}</b></div>` : \'\'}\n                            <div class="stat-highlight">1.8m SKU: <b>${p.sku_count} 个</b></div>',
+                1
+            )
+
+        # 在前端导出产品聚合 CSV 中补充类目字段
+        if "叶子类目,完整类目路径,品牌店铺" not in content:
+            content = content.replace(
+                "csv += '排名,上期排名,分类归属,品牌店铺,商品ID,商品标题,命中SKU数",
+                "csv += '排名,上期排名,分类归属,一级类目,二级类目,叶子类目,完整类目路径,品牌店铺,商品ID,商品标题,命中SKU数",
+                1
+            )
+            content = content.replace(
+                "r.is_company ? '我方自营' : '市场竞品',\n                        `\"${(r.shop || '').replace(/\"/g, '\"\"')}\"`",
+                """r.is_company ? '我方自营' : '市场竞品',
+                        `"${(r.root_category_name || '').replace(/"/g, '""')}"`,
+                        `"${(r.parent_category_name || '').replace(/"/g, '""')}"`,
+                        `"${(r.leaf_category_name || '').replace(/"/g, '""')}"`,
+                        `"${(r.category_path || '').replace(/"/g, '""')}"`,
+                        `"${(r.shop || '').replace(/"/g, '""')}"`""",
+                1
+            )
 
         with open(target_file, "w", encoding="utf-8") as f:
             f.write(content)

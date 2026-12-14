@@ -27,6 +27,11 @@ import csv
 import time
 import argparse
 from DrissionPage import ChromiumPage, ChromiumOptions
+try:
+    from crawl_market_300_categories import CATEGORY_INIT_JS_V7, resolve_category_info
+except Exception:
+    CATEGORY_INIT_JS_V7 = None
+    resolve_category_info = None
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PROFILE_DIR = os.path.join(BASE_DIR, "tmall_chrome_profile")
@@ -376,6 +381,8 @@ def main():
 
     print("正在启动 Chromium 引擎并加载天猫独立登录态...")
     page = ChromiumPage(co)
+    if CATEGORY_INIT_JS_V7:
+        page.add_init_js(CATEGORY_INIT_JS_V7)
 
     start_all_time = time.time()
     newly_crawled_count = 0
@@ -394,6 +401,14 @@ def main():
 
             try:
                 res = fetch_single_product(page, p_info)
+                cat_info = {}
+                if resolve_category_info:
+                    try:
+                        raw_cat = page.run_js("return window.__TB_CAT_FALLBACK_SCAN__ ? window.__TB_CAT_FALLBACK_SCAN__() : (window.__TB_CAT_STATE__ || {});")
+                        if isinstance(raw_cat, dict):
+                            cat_info = resolve_category_info(raw_cat)
+                    except Exception:
+                        cat_info = {}
 
                 skus = res.get("skus", [])
                 init_price_info = res.get("initPrice", {})
@@ -432,6 +447,7 @@ def main():
                     "mean_price": mean_p,
                     "sku_count": len(skus),
                     "skus": skus,
+                    **cat_info,
                     "crawled_at": time.strftime("%Y-%m-%d %H:%M:%S")
                 }
 
