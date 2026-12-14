@@ -2143,6 +2143,642 @@ def main():
                 1
             )
 
+        # 13. 升级 Tab 5【材质/卖点拥挤度全景矩阵】：支持自定义材质与卖点规则、排除词、以及与对比组筛选范围(全域/主图/标题/SKU/类目)实时同步
+        crowd_custom_css = """
+        /* 🧱🎯 自定义材质/卖点拥挤度规则编辑器样式 */
+        .crowd-rule-bar {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            width: 100%;
+        }
+        .crowd-rule-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+        .crowd-scope-sync-box {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(15, 23, 42, 0.85);
+            border: 1px solid rgba(56, 189, 248, 0.4);
+            border-radius: 7px;
+            padding: 4px 10px;
+            font-size: 12px;
+            color: #cbd5e1;
+        }
+        .crowd-scope-select {
+            background: #0f172a;
+            color: #7dd3fc;
+            border: 1px solid #334155;
+            border-radius: 5px;
+            padding: 3px 8px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .crowd-rule-chips {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px;
+        }
+        .crowd-rule-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 3px 9px;
+            border-radius: 6px;
+            background: rgba(30, 41, 59, 0.85);
+            border: 1px solid rgba(148, 163, 184, 0.3);
+            font-size: 11.5px;
+            color: #e2e8f0;
+        }
+        .crowd-rule-chip .chip-inc { color: #38bdf8; font-family: ui-monospace, monospace; font-size: 10.5px; }
+        .crowd-rule-chip .chip-exc { color: #f87171; font-family: ui-monospace, monospace; font-size: 10.5px; }
+        .crowd-rule-editor {
+            background: rgba(15, 23, 42, 0.92);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            border-radius: 8px;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .crowd-rule-edit-row {
+            display: grid;
+            grid-template-columns: 140px 1fr 180px 58px;
+            gap: 8px;
+            align-items: center;
+        }
+        .crowd-rule-edit-row input {
+            background: #1e293b;
+            border: 1px solid #334155;
+            color: #f1f5f9;
+            border-radius: 5px;
+            padding: 5px 8px;
+            font-size: 12px;
+        }
+        .crowd-rule-edit-row input:focus {
+            outline: none;
+            border-color: #38bdf8;
+        }
+        .crowd-rule-del-btn {
+            background: rgba(239, 68, 68, 0.16);
+            border: 1px solid rgba(239, 68, 68, 0.45);
+            color: #f87171;
+            border-radius: 5px;
+            padding: 4px 8px;
+            font-size: 11.5px;
+            cursor: pointer;
+        }
+        .crowd-rule-del-btn:hover { background: #dc2626; color: #fff; }
+        .crowd-scope-badge-th {
+            display: inline-block;
+            margin-left: 5px;
+            padding: 1px 6px;
+            border-radius: 4px;
+            font-size: 10px;
+            font-weight: 600;
+            background: rgba(56, 189, 248, 0.16);
+            color: #7dd3fc;
+            border: 1px solid rgba(56, 189, 248, 0.35);
+        }
+        .crowd-rule-subhint {
+            font-size: 10.5px;
+            color: #94a3b8;
+            font-weight: 400;
+            margin-top: 2px;
+        }
+        """
+        if "/* 🧱🎯 自定义材质/卖点拥挤度规则编辑器样式 */" not in content:
+            content = content.replace("    </style>\n</head>", crowd_custom_css + "\n    </style>\n</head>", 1)
+
+        # 13.1 在 Tab 5 对比组下拉框增加【📂 仅官方类目】选项，并让全域去重提示含类目
+        if '<option value="category"' not in content:
+            content = content.replace(
+                """                                <option value="sku" ${g.scope === 'sku' ? 'selected' : ''}>🏷️ 仅SKU规格</option>
+                            </select>""",
+                """                                <option value="sku" ${g.scope === 'sku' ? 'selected' : ''}>🏷️ 仅SKU规格</option>
+                                <option value="category" ${g.scope === 'category' ? 'selected' : ''}>📂 仅官方类目</option>
+                            </select>""",
+                1
+            )
+
+        # 13.2 升级 isProductMatchKeyword 与 isProductMatchExclude：支持 category 维度，且 all 全域去重覆盖 标题+店铺+主图+类目+SKU 任意一项
+        if "scope === 'category'" not in content:
+            content = content.replace(
+                "            const titleShopText = (p.title || '') + ' ' + (p.shop || '');\n\n            if (scope === 'main_image') {",
+                """            const titleShopText = (p.title || '') + ' ' + (p.shop || '');
+            const catText = (p.leaf_category_name || '') + ' ' + (p.category_path || '');
+
+            if (scope === 'category') {
+                const lowerCat = catText.toLowerCase();
+                const prodMatch = tokens.some(t => lowerCat.includes(t));
+                return { matchProd: prodMatch, matchSkuFunc: () => prodMatch };
+            } else if (scope === 'main_image') {""",
+                1
+            )
+            content = content.replace(
+                "                const lowerAllProd = (titleShopText + ' ' + ocrText).toLowerCase();",
+                "                const lowerAllProd = (titleShopText + ' ' + catText + ' ' + ocrText).toLowerCase();",
+                1
+            )
+            content = content.replace(
+                "            const titleShopText = ((p.title || '') + ' ' + (p.shop || '')).toLowerCase();\n            const allProdText = (titleShopText + ' ' + ocrText);",
+                """            const titleShopText = ((p.title || '') + ' ' + (p.shop || '')).toLowerCase();
+            const catText = ((p.leaf_category_name || '') + ' ' + (p.category_path || '')).toLowerCase();
+            const allProdText = (titleShopText + ' ' + catText + ' ' + ocrText);""",
+                1
+            )
+            content = content.replace(
+                "            if (scope === 'main_image') {\n                const prodExcluded = excludeTokens.some(t => ocrText.includes(t));",
+                """            if (scope === 'category') {
+                const prodExcluded = excludeTokens.some(t => catText.includes(t));
+                return { prodExcluded: prodExcluded, isSkuExcluded: () => prodExcluded };
+            } else if (scope === 'main_image') {
+                const prodExcluded = excludeTokens.some(t => ocrText.includes(t));""",
+                1
+            )
+
+        # 13.3 在拥挤度维度选项卡新增【🎯 卖点分类拥挤度】按钮
+        if 'id="btn-crowd-dim-selling_point"' not in content:
+            content = content.replace(
+                """                    <button class="crowd-nav-btn" id="btn-crowd-dim-material" onclick="switchCrowdDim('material')" title="【材质分类拥挤度】：统计天然乳胶、S型黄麻、环保椰棕、记忆棉、独立弹簧等用料在各组中的渗透率与集中堆叠度">
+                        <span>🌿</span> 材质分类拥挤度
+                    </button>""",
+                """                    <button class="crowd-nav-btn" id="btn-crowd-dim-material" onclick="switchCrowdDim('material')" title="【材质分类拥挤度】：支持自定义编辑材料规则（默认含乳胶/黄麻/椰棕/记忆棉/四叶草/独立簧/独立袋），匹配范围实时同步对比组筛选维度">
+                        <span>🌿</span> 材质分类拥挤度
+                    </button>
+                    <button class="crowd-nav-btn" id="btn-crowd-dim-selling_point" onclick="switchCrowdDim('selling_point')" title="【卖点分类拥挤度】：支持自定义编辑卖点规则与排除词（默认含无胶/护脊/硬/软[排除软硬适中]/适中/双面/单面/可调），匹配范围实时同步对比组筛选维度">
+                        <span>🎯</span> 卖点分类拥挤度
+                    </button>""",
+                1
+            )
+            content = content.replace(
+                "<b>💰 价格段 / 📏 厚度段 / 🌿 材质分类 / 🏆 排名段 / 🧬 全维度组合</b> 5大维度",
+                "<b>💰 价格段 / 📏 厚度段 / 🌿 材质分类 / 🎯 卖点分类 / 🏆 排名段 / 🧬 全维度组合</b> 6大维度"
+            )
+
+        # 13.4 注入可自定义材质/卖点规则存储、智能排除匹配引擎、控制栏与实时同步逻辑
+        crowd_rule_engine_js = """
+        // =========================================================================
+        // 🧱🎯 可自定义材质 & 卖点拥挤度分析规则引擎（支持排除词 & 与对比组筛选范围实时同步）
+        // =========================================================================
+        const DEFAULT_CROWD_MATERIAL_RULES = [
+            { id: 'm_latex', name: '乳胶', include: '乳胶', exclude: '' },
+            { id: 'm_jute', name: '黄麻', include: '黄麻', exclude: '' },
+            { id: 'm_coir', name: '椰棕', include: '椰棕', exclude: '' },
+            { id: 'm_mem', name: '记忆棉', include: '记忆棉', exclude: '' },
+            { id: 'm_clover', name: '四叶草', include: '四叶草', exclude: '' },
+            { id: 'm_ind_spring', name: '独立簧', include: '独立簧/独立弹簧', exclude: '' },
+            { id: 'm_ind_pocket', name: '独立袋 / 独特袋', include: '独立袋/独袋/独特袋', exclude: '' }
+        ];
+
+        const DEFAULT_CROWD_SELLING_POINT_RULES = [
+            { id: 's_noglue', name: '无胶', include: '无胶/0胶/零胶', exclude: '' },
+            { id: 's_spine', name: '护脊', include: '护脊', exclude: '' },
+            { id: 's_firm', name: '硬', include: '硬', exclude: '' },
+            { id: 's_soft', name: '软', include: '软', exclude: '软硬适中' },
+            { id: 's_medium', name: '适中', include: '适中', exclude: '' },
+            { id: 's_double', name: '双面', include: '双面', exclude: '' },
+            { id: 's_single', name: '单面', include: '单面', exclude: '' },
+            { id: 's_adjust', name: '可调', include: '可调', exclude: '' }
+        ];
+
+        const CROWD_RULES_STORAGE_KEY = 'crowd_custom_rules_v1';
+        window.crowdRuleEditorOpen = false;
+
+        function loadCrowdCustomRules() {
+            try {
+                const raw = localStorage.getItem(CROWD_RULES_STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && Array.isArray(parsed.material) && Array.isArray(parsed.selling_point)) {
+                        return parsed;
+                    }
+                }
+            } catch (e) {}
+            return {
+                material: DEFAULT_CROWD_MATERIAL_RULES.map(x => ({ ...x })),
+                selling_point: DEFAULT_CROWD_SELLING_POINT_RULES.map(x => ({ ...x }))
+            };
+        }
+
+        function saveCrowdCustomRules() {
+            try {
+                localStorage.setItem(CROWD_RULES_STORAGE_KEY, JSON.stringify(CROWD_STATE.customRules));
+            } catch (e) {}
+        }
+
+        function splitRuleTokens(str) {
+            return String(str || '').trim().toLowerCase().split(/[\\s,，|/／]+/).filter(Boolean);
+        }
+
+        // 智能文本规则匹配：
+        // - 若排除词包含目标词本身（例如 include='软', exclude='软硬适中'），先剔除该复合干扰短语再判定是否仍含目标词
+        // - 若排除词与目标词独立（例如 include='乳胶', exclude='椰棕'），则命中排除词直接否决
+        function textMatchesCrowdRule(rawText, incTokens, excTokens) {
+            if (!rawText || !incTokens.length) return false;
+            let txt = String(rawText).toLowerCase();
+            const phraseExcludes = [];
+            const strictExcludes = [];
+            excTokens.forEach(ex => {
+                if (incTokens.some(inc => ex.includes(inc))) phraseExcludes.push(ex);
+                else strictExcludes.push(ex);
+            });
+            if (strictExcludes.some(ex => txt.includes(ex))) return false;
+            phraseExcludes.forEach(ex => { txt = txt.split(ex).join(''); });
+            return incTokens.some(inc => txt.includes(inc));
+        }
+
+        function getCrowdScopeLabel(scope) {
+            const map = {
+                sync_group: '🔗 同步各对比组筛选范围',
+                all: '🌐 全域任意(标题/SKU/类目/主图)',
+                sku: '🏷️ 仅SKU规格',
+                title: '📝 仅商品标题',
+                category: '📂 仅官方类目',
+                main_image: '🎯 仅主图内容'
+            };
+            return map[scope] || map.all;
+        }
+
+        function getEffectiveCrowdScopeForGroup(groupObj) {
+            const mode = CROWD_STATE.ruleScopeMode || 'sync_group';
+            if (mode === 'sync_group') {
+                return (groupObj && groupObj.scope) ? groupObj.scope : 'all';
+            }
+            return mode;
+        }
+
+        function getEffectiveBenchmarkScope(results) {
+            const mode = CROWD_STATE.ruleScopeMode || 'sync_group';
+            if (mode !== 'sync_group') return mode;
+            if (Array.isArray(results) && results.length > 0) {
+                const scopes = Array.from(new Set(results.map(r => (r.group && r.group.scope) || 'all')));
+                if (scopes.length === 1) return scopes[0];
+            }
+            return 'all';
+        }
+
+        // 按指定匹配范围判定单个商品（及其命中SKU）是否包含指定材质/卖点规则
+        function matchProductByCrowdRule(p, matchedSkus, rule, scope) {
+            const incTokens = splitRuleTokens(rule.include);
+            const excTokens = splitRuleTokens(rule.exclude);
+            if (!incTokens.length) return false;
+
+            const effScope = scope || 'all';
+            const skusToCheck = (Array.isArray(matchedSkus) && matchedSkus.length > 0) ? matchedSkus : (p.skus || []);
+            const imgData = p.main_image || (typeof MAIN_IMAGE_DATA !== 'undefined' && MAIN_IMAGE_DATA[p.rank]) || {};
+            const ocrText = (p.ocr_raw || imgData.ocr_raw || '') + ' ' +
+                            ((p.selling_points || imgData.selling_points || []).join(' ')) + ' ' +
+                            ((p.marketing_text || imgData.marketing_text || []).join(' '));
+            const titleText = (p.title || '');
+            const catText = (p.leaf_category_name || '') + ' ' + (p.category_path || '');
+
+            if (effScope === 'sku') {
+                return skusToCheck.some(s => textMatchesCrowdRule(s.name || '', incTokens, excTokens));
+            } else if (effScope === 'title') {
+                return textMatchesCrowdRule(titleText, incTokens, excTokens);
+            } else if (effScope === 'category') {
+                return textMatchesCrowdRule(catText, incTokens, excTokens);
+            } else if (effScope === 'main_image') {
+                return textMatchesCrowdRule(ocrText, incTokens, excTokens);
+            } else {
+                // 'all' 全域任意一项包含：标题 / 类目 / 主图 / 任意命中SKU
+                if (textMatchesCrowdRule(titleText, incTokens, excTokens)) return true;
+                if (textMatchesCrowdRule(catText, incTokens, excTokens)) return true;
+                if (textMatchesCrowdRule(ocrText, incTokens, excTokens)) return true;
+                return skusToCheck.some(s => textMatchesCrowdRule(s.name || '', incTokens, excTokens));
+            }
+        }
+
+        function setCrowdRuleScopeMode(mode) {
+            CROWD_STATE.ruleScopeMode = mode || 'sync_group';
+            if (typeof lastCompareResults !== 'undefined' && lastCompareResults && lastCompareResults.length > 0) {
+                renderCrowdMatrix(lastCompareResults);
+            }
+        }
+
+        function toggleCrowdRuleEditor() {
+            window.crowdRuleEditorOpen = !window.crowdRuleEditorOpen;
+            renderCrowdControlBar();
+        }
+
+        function updateCrowdRuleField(dim, idx, field, val) {
+            const list = CROWD_STATE.customRules[dim];
+            if (!list || !list[idx]) return;
+            list[idx][field] = val;
+            saveCrowdCustomRules();
+            if (typeof lastCompareResults !== 'undefined' && lastCompareResults && lastCompareResults.length > 0) {
+                renderCrowdMatrix(lastCompareResults, true);
+            }
+        }
+
+        function deleteCrowdRule(dim, idx) {
+            const list = CROWD_STATE.customRules[dim];
+            if (!list) return;
+            list.splice(idx, 1);
+            saveCrowdCustomRules();
+            renderCrowdControlBar();
+            if (typeof lastCompareResults !== 'undefined' && lastCompareResults && lastCompareResults.length > 0) {
+                renderCrowdMatrix(lastCompareResults);
+            }
+        }
+
+        function addCrowdRule(dim) {
+            const nameEl = document.getElementById('new-crowd-rule-name');
+            const incEl = document.getElementById('new-crowd-rule-inc');
+            const excEl = document.getElementById('new-crowd-rule-exc');
+            const name = (nameEl?.value || '').trim();
+            const inc = (incEl?.value || '').trim() || name;
+            const exc = (excEl?.value || '').trim();
+            if (!name || !inc) {
+                alert('请至少填写规则名称或包含关键词！');
+                return;
+            }
+            CROWD_STATE.customRules[dim].push({
+                id: 'custom_' + Date.now(),
+                name: name,
+                include: inc,
+                exclude: exc
+            });
+            saveCrowdCustomRules();
+            renderCrowdControlBar();
+            if (typeof lastCompareResults !== 'undefined' && lastCompareResults && lastCompareResults.length > 0) {
+                renderCrowdMatrix(lastCompareResults);
+            }
+        }
+
+        function resetCrowdRules(dim) {
+            CROWD_STATE.customRules[dim] = (dim === 'selling_point' ? DEFAULT_CROWD_SELLING_POINT_RULES : DEFAULT_CROWD_MATERIAL_RULES).map(x => ({ ...x }));
+            saveCrowdCustomRules();
+            renderCrowdControlBar();
+            if (typeof lastCompareResults !== 'undefined' && lastCompareResults && lastCompareResults.length > 0) {
+                renderCrowdMatrix(lastCompareResults);
+            }
+        }
+        """
+
+        if "DEFAULT_CROWD_MATERIAL_RULES" not in content:
+            content = content.replace(
+                "let CROWD_STATE = {",
+                crowd_rule_engine_js + "\n        let CROWD_STATE = {",
+                1
+            )
+
+        if "ruleScopeMode:" not in content:
+            content = content.replace(
+                "material: { crossDim: 'price', step: 800 },",
+                """material: { crossDim: 'price', step: 800 },
+            ruleScopeMode: 'sync_group', // 'sync_group' | 'all' | 'sku' | 'title' | 'category' | 'main_image'
+            customRules: loadCrowdCustomRules(),""",
+                1
+            )
+
+        # 13.5 升级 renderCrowdControlBar：material 与 selling_point 展示范围同步器 + 可折叠自定义规则编辑器
+        old_mat_ctrl = """            } else if (dim === 'material') {
+                inputsHtml = `
+                    <div class="crowd-ctrl-inputs">
+                        <span><b>材质细分模式:</b> 核心用料在各对比分类中的集中渗透率与重叠密度</span>
+                        <span style="color: var(--text-dim); font-size: 12px;">(涵盖 天然乳胶 / S型黄麻 / 环保椰棕 / 记忆棉 / 独立弹簧 / 0胶水 / 空气纤维 / 高密海绵)</span>
+                    </div>
+                `;"""
+
+        new_mat_ctrl = """            } else if (dim === 'material' || dim === 'selling_point') {
+                const isMat = (dim === 'material');
+                const dimLabel = isMat ? '🧱 材质包含分析' : '🎯 卖点包含分析';
+                const rules = (CROWD_STATE.customRules && CROWD_STATE.customRules[dim]) || [];
+                const curScopeMode = CROWD_STATE.ruleScopeMode || 'sync_group';
+
+                const chipsHtml = rules.map(r => `
+                    <span class="crowd-rule-chip" title="包含: ${escapeHtml(r.include)}${r.exclude ? ' ｜ 排除: ' + escapeHtml(r.exclude) : ''}">
+                        <b>${escapeHtml(r.name)}</b>
+                        <span class="chip-inc">含:${escapeHtml(r.include)}</span>
+                        ${r.exclude ? `<span class="chip-exc">排:${escapeHtml(r.exclude)}</span>` : ''}
+                    </span>
+                `).join('');
+
+                let editorHtml = '';
+                if (window.crowdRuleEditorOpen) {
+                    const editRowsHtml = rules.map((r, idx) => `
+                        <div class="crowd-rule-edit-row">
+                            <input type="text" value="${escapeHtml(r.name)}" placeholder="显示名称" oninput="updateCrowdRuleField('${dim}', ${idx}, 'name', this.value)">
+                            <input type="text" value="${escapeHtml(r.include)}" placeholder="包含关键词（多同义词用 / 分隔，如: 独立簧/独立弹簧）" oninput="updateCrowdRuleField('${dim}', ${idx}, 'include', this.value)">
+                            <input type="text" value="${escapeHtml(r.exclude || '')}" placeholder="排除词（选填，如: 软硬适中）" oninput="updateCrowdRuleField('${dim}', ${idx}, 'exclude', this.value)">
+                            <button type="button" class="crowd-rule-del-btn" onclick="deleteCrowdRule('${dim}', ${idx})">删除</button>
+                        </div>
+                    `).join('');
+                    editorHtml = `
+                        <div class="crowd-rule-editor">
+                            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-size: 11.5px; color: #94a3b8;">
+                                <span>✏️ <b style="color:#38bdf8;">实时自定义规则</b>（修改立即生效并自动保存到本地；多同义词用 <code style="color:#fbbf24;">/</code> 分隔；排除词如 <code style="color:#f87171;">软硬适中</code> 会精准剔除干扰短语）</span>
+                                <button type="button" class="btn-export" style="font-size: 11px; padding: 2px 8px;" onclick="resetCrowdRules('${dim}')">↺ 恢复默认规则</button>
+                            </div>
+                            <div class="crowd-rule-edit-row" style="font-size: 11px; color: #64748b; font-weight: 700;">
+                                <span>标签名称</span>
+                                <span>包含关键词（任意命中即算包含，多词用 / 分隔）</span>
+                                <span>排除词（选填）</span>
+                                <span>操作</span>
+                            </div>
+                            ${editRowsHtml}
+                            <div class="crowd-rule-edit-row" style="border-top: 1px dashed #334155; padding-top: 8px; margin-top: 2px;">
+                                <input type="text" id="new-crowd-rule-name" placeholder="+ 新增标签名">
+                                <input type="text" id="new-crowd-rule-inc" placeholder="包含词（留空则同标签名，多词用 / 分隔）">
+                                <input type="text" id="new-crowd-rule-exc" placeholder="排除词（选填）">
+                                <button type="button" class="btn-export" style="padding: 5px 8px; font-size: 11.5px; background: #0284c7; color: #fff; border-color: #38bdf8;" onclick="addCrowdRule('${dim}')">添加</button>
+                            </div>
+                        </div>
+                    `;
+                }
+
+                inputsHtml = `
+                    <div class="crowd-rule-bar">
+                        <div class="crowd-rule-top">
+                            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                                <span style="font-weight: 700; color: #f1f5f9;">${dimLabel} (${rules.length}项):</span>
+                                <div class="crowd-scope-sync-box" title="默认实时同步每个对比组卡片中选择的筛选范围（全域/主图/标题/SKU/类目），也可手动统一切换">
+                                    <span>匹配范围:</span>
+                                    <select class="crowd-scope-select" onchange="setCrowdRuleScopeMode(this.value)">
+                                        <option value="sync_group" ${curScopeMode === 'sync_group' ? 'selected' : ''}>🔗 同步各对比组筛选范围 (默认)</option>
+                                        <option value="all" ${curScopeMode === 'all' ? 'selected' : ''}>🌐 统一：全域任意一项 (标题/SKU/类目/主图)</option>
+                                        <option value="sku" ${curScopeMode === 'sku' ? 'selected' : ''}>🏷️ 统一：仅SKU规格</option>
+                                        <option value="title" ${curScopeMode === 'title' ? 'selected' : ''}>📝 统一：仅商品标题</option>
+                                        <option value="category" ${curScopeMode === 'category' ? 'selected' : ''}>📂 统一：仅官方类目</option>
+                                        <option value="main_image" ${curScopeMode === 'main_image' ? 'selected' : ''}>🎯 统一：仅主图内容</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div style="display: flex; align-items: center; gap: 6px;">
+                                <button type="button" class="btn-export" onclick="toggleCrowdRuleEditor()" style="background: ${window.crowdRuleEditorOpen ? '#0284c7' : 'rgba(56,189,248,0.16)'}; border: 1px solid #38bdf8; color: #fff; font-size: 12px; padding: 4px 10px;">
+                                    ${window.crowdRuleEditorOpen ? '▲ 收起自定义编辑' : '⚙️ 自定义修改 / 新增规则'}
+                                </button>
+                            </div>
+                        </div>
+                        <div class="crowd-rule-chips">${chipsHtml}</div>
+                        ${editorHtml}
+                    </div>
+                `;"""
+
+        if old_mat_ctrl in content:
+            content = content.replace(old_mat_ctrl, new_mat_ctrl, 1)
+
+        # 13.6 升级 generateCrowdBins：material 与 selling_point 使用 CROWD_STATE.customRules 与 scope-aware matchFn(p, matchedSkus, scope)
+        old_mat_bins = """            } else if (dim === 'material') {
+                const MATERIALS = [
+                    { name: '天然乳胶', kw: ['乳胶'] },
+                    { name: 'S型天然黄麻', kw: ['黄麻'] },
+                    { name: '环保椰棕', kw: ['椰棕', '棕垫', '山棕'] },
+                    { name: '非温感记忆棉', kw: ['记忆棉', '0压棉', '慢回弹'] },
+                    { name: '独立袋装弹簧', kw: ['独立袋', '独立弹簧', '独袋'] },
+                    { name: '0胶水 / 纯物理', kw: ['0胶', '零胶'] },
+                    { name: '空气纤维 / 3D材料', kw: ['空气纤维', '3d', '4d', '超细纤维'] },
+                    { name: '高回弹海绵/冷泡棉', kw: ['海绵', '冷泡棉', '高密棉'] }
+                ];
+
+                MATERIALS.forEach(m => {
+                    bins.push({
+                        id: `mat_${m.name}`,
+                        label: m.name,
+                        shortLabel: m.name,
+                        matchFn: (p) => {
+                            const fullText = (p.title + ' ' + (p.main_image ? (p.main_image.all_text + ' ' + (p.main_image.detected_tags || []).join(' ')) : '')).toLowerCase();
+                            return m.kw.some(k => fullText.includes(k.toLowerCase()));
+                        }
+                    });
+                });
+            }"""
+
+        new_mat_bins = """            } else if (dim === 'material' || dim === 'selling_point') {
+                const rules = (CROWD_STATE.customRules && CROWD_STATE.customRules[dim]) || [];
+                rules.forEach((rule, idx) => {
+                    bins.push({
+                        id: `${dim}_${rule.id || idx}`,
+                        label: rule.name,
+                        shortLabel: rule.name,
+                        rule: rule,
+                        subHint: `含: ${rule.include}${rule.exclude ? ' ｜ 排: ' + rule.exclude : ''}`,
+                        matchFn: (p, matchedSkus, scope) => matchProductByCrowdRule(p, matchedSkus, rule, scope)
+                    });
+                });
+            }"""
+
+        if old_mat_bins in content:
+            content = content.replace(old_mat_bins, new_mat_bins, 1)
+
+        # 13.7 升级 renderCrowdMatrix：支持 skipCtrlBar 参数（输入编辑规则时不丢输入框焦点）、按各对比组同步 scope 计算、表头展示同步范围、首列展示包含/排除提示
+        old_render_head = """        function renderCrowdMatrix(results) {
+            const container = document.getElementById('crowd-table-container');
+            const insightsContainer = document.getElementById('crowd-insights-container');
+            if (!container) return;
+
+            renderCrowdControlBar();
+
+            const bins = generateCrowdBins();
+            const totalBenchmarkProds = DB.products.length; // 300
+            const isCombo = CROWD_STATE.dim === 'combo';
+
+            // 预计算全盘基准在每个 bin 里的分布
+            const benchmarkCounts = bins.map(bin => {
+                if (typeof bin.benchmarkCount === 'number') return bin.benchmarkCount;
+                return DB.products.filter(p => bin.matchFn(p)).length;
+            });
+
+            // 针对每个对比组计算各 bin 数据
+            const groupBinData = results.map(r => {
+                const matchedList = r.matchedProducts.map(mp => mp.product);
+                return bins.map((bin, bIdx) => {
+                    const inBinProds = matchedList.filter(p => bin.matchFn(p));"""
+
+        new_render_head = """        function renderCrowdMatrix(results, skipCtrlBar = false) {
+            const container = document.getElementById('crowd-table-container');
+            const insightsContainer = document.getElementById('crowd-insights-container');
+            if (!container) return;
+
+            if (!skipCtrlBar) {
+                renderCrowdControlBar();
+            }
+
+            const bins = generateCrowdBins();
+            const totalBenchmarkProds = DB.products.length; // 300
+            const isCombo = CROWD_STATE.dim === 'combo';
+            const isRuleDim = (CROWD_STATE.dim === 'material' || CROWD_STATE.dim === 'selling_point');
+            const benchScope = isRuleDim ? getEffectiveBenchmarkScope(results) : 'all';
+
+            // 预计算全盘基准在每个 bin 里的分布
+            const benchmarkCounts = bins.map(bin => {
+                if (typeof bin.benchmarkCount === 'number') return bin.benchmarkCount;
+                return DB.products.filter(p => isRuleDim ? bin.matchFn(p, p.skus, benchScope) : bin.matchFn(p)).length;
+            });
+
+            // 针对每个对比组计算各 bin 数据（材质/卖点维度自动与各对比组 scope 同步！）
+            const groupBinData = results.map(r => {
+                const gScope = isRuleDim ? getEffectiveCrowdScopeForGroup(r.group) : 'all';
+                return bins.map((bin, bIdx) => {
+                    const inBinEntries = r.matchedProducts.filter(mp => isRuleDim ? bin.matchFn(mp.product, mp.matchedSkus, gScope) : bin.matchFn(mp.product));
+                    const inBinProds = inBinEntries.map(mp => mp.product);"""
+
+        if old_render_head in content:
+            content = content.replace(old_render_head, new_render_head, 1)
+
+        # 表头显示各组同步的匹配范围标签，以及首列展示包含/排除规则提示
+        content = content.replace(
+            """                                        <div style="font-size: 11px; color: var(--text-dim); margin-top: 2px;">
+                                            命中共 ${r.prodCount} 款 ｜ 全盘占比 ${r.prodPct}%
+                                        </div>""",
+            """                                        <div style="font-size: 11px; color: var(--text-dim); margin-top: 2px;">
+                                            命中共 ${r.prodCount} 款 ｜ 全盘占比 ${r.prodPct}%
+                                            ${isRuleDim ? `<span class="crowd-scope-badge-th" title="当前材质/卖点匹配范围">${getCrowdScopeLabel(getEffectiveCrowdScopeForGroup(r.group))}</span>` : ''}
+                                        </div>""",
+            1
+        )
+        content = content.replace(
+            """                                <div style="font-size: 11px; color: var(--text-dim); margin-top: 2px;">全行业整体规模参考</div>""",
+            """                                <div style="font-size: 11px; color: var(--text-dim); margin-top: 2px;">${isRuleDim ? getCrowdScopeLabel(benchScope) : '全行业整体规模参考'}</div>""",
+            1
+        )
+        content = content.replace(
+            """                        <td style="font-weight: 700; color: #cbd5e1; background: rgba(0,0,0,0.15);">
+                            <div>${bin.label}</div>
+                            <div style="font-size: 11px; color: var(--text-dim); font-weight: normal;">
+                                行业规模: ${bCount}款 (${bPct}%)
+                            </div>
+                        </td>""",
+            """                        <td style="font-weight: 700; color: #cbd5e1; background: rgba(0,0,0,0.15);">
+                            <div>${escapeHtml(bin.label)}</div>
+                            ${bin.subHint ? `<div class="crowd-rule-subhint">${escapeHtml(bin.subHint)}</div>` : ''}
+                            <div style="font-size: 11px; color: var(--text-dim); font-weight: normal; margin-top: 2px;">
+                                行业规模: ${bCount}款 (${bPct}%)
+                            </div>
+                        </td>""",
+            1
+        )
+
+        # 13.8 升级 onCrowdCellClick：点击单元格下钻时同步使用 group scope，且在 sku 模式下精准过滤命中的 SKU
+        old_cell_click = """            if (targetGroupResult && targetBin) {
+                const filteredProds = targetGroupResult.matchedProducts.filter(mp => targetBin.matchFn(mp.product));"""
+
+        new_cell_click = """            if (targetGroupResult && targetBin) {
+                const isRuleDim = (CROWD_STATE.dim === 'material' || CROWD_STATE.dim === 'selling_point');
+                const gScope = isRuleDim ? getEffectiveCrowdScopeForGroup(targetGroupResult.group) : 'all';
+                let filteredProds = targetGroupResult.matchedProducts.filter(mp => isRuleDim ? targetBin.matchFn(mp.product, mp.matchedSkus, gScope) : targetBin.matchFn(mp.product));
+                if (isRuleDim && gScope === 'sku' && targetBin.rule) {
+                    const incT = splitRuleTokens(targetBin.rule.include);
+                    const excT = splitRuleTokens(targetBin.rule.exclude);
+                    filteredProds = filteredProds.map(mp => {
+                        const hitSkus = (mp.matchedSkus || []).filter(s => textMatchesCrowdRule(s.name || '', incT, excT));
+                        const restSkus = (mp.product.skus || []).filter(s => !hitSkus.includes(s));
+                        return { product: mp.product, matchedSkus: hitSkus, otherSkus: restSkus };
+                    }).filter(mp => mp.matchedSkus.length > 0);
+                }"""
+
+        if old_cell_click in content:
+            content = content.replace(old_cell_click, new_cell_click, 1)
+
         with open(target_file, "w", encoding="utf-8") as f:
             f.write(content)
         print(f"  ✅ 成功更新大屏 HTML: {os.path.basename(target_file)}")
