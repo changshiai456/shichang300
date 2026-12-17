@@ -2807,6 +2807,973 @@ def main():
                         rank_display: p.display_rank || `No.${p.rank}`,"""
         )
 
+        # 同步修正 Tab 6 静态标价数量文案（由旧 44款 更新为真实标价款数）
+        priced_main_img_cnt = sum(
+            1 for v in main_image_data_dict.values()
+            if (v.get("price_analysis") or {}).get("main_image_price") is not None
+        )
+        content = content.replace("44款标价商品", f"{priced_main_img_cnt}款标价商品")
+        content = content.replace("44款明示主图价格商品深度对标矩阵", f"{priced_main_img_cnt}款明示主图价格商品深度对标矩阵")
+        content = content.replace("仅含有主图标价 (44款)", f"仅含有主图标价 ({priced_main_img_cnt}款)")
+
+        # 14. 新增【Tab 7: 🖼️ 主图视觉画廊 (支持卖点/促销点多选筛选 + 高清灯箱看图与OCR/SKU详情)】
+        gallery_css = """
+        /* 🖼️ 主图视觉画廊 (卖点/促销点多维筛选 + 高清灯箱) 样式 */
+        .gallery-panel {
+            background: linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(30, 41, 59, 0.85));
+            border: 1px solid rgba(56, 189, 248, 0.28);
+            border-radius: 12px;
+            padding: 16px 18px;
+            margin-bottom: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .gallery-filter-row {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .gallery-filter-label {
+            font-size: 12px;
+            font-weight: 700;
+            color: #cbd5e1;
+            min-width: 96px;
+            padding-top: 5px;
+            white-space: nowrap;
+        }
+        .gallery-tag-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            flex: 1;
+        }
+        .gal-pill {
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 11.5px;
+            font-weight: 600;
+            cursor: pointer;
+            border: 1px solid #334155;
+            background: rgba(15, 23, 42, 0.78);
+            color: #cbd5e1;
+            transition: all 0.15s ease;
+            user-select: none;
+            white-space: nowrap;
+        }
+        .gal-pill:hover { border-color: #38bdf8; color: #fff; }
+        .gal-pill.sp-pill { border-color: rgba(56, 189, 248, 0.35); color: #bae6fd; }
+        .gal-pill.sp-pill.active {
+            background: linear-gradient(135deg, #0284c7, #2563eb);
+            border-color: #7dd3fc;
+            color: #fff;
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.45);
+        }
+        .gal-pill.mkt-pill { border-color: rgba(244, 114, 182, 0.38); color: #fbcfe8; }
+        .gal-pill.mkt-pill.active {
+            background: linear-gradient(135deg, #db2777, #ea580c);
+            border-color: #f9a8d4;
+            color: #fff;
+            box-shadow: 0 0 10px rgba(244, 114, 182, 0.45);
+        }
+        .gal-pill.vis-pill { border-color: rgba(167, 139, 250, 0.38); color: #ddd6fe; }
+        .gal-pill.vis-pill.active {
+            background: linear-gradient(135deg, #7c3aed, #4f46e5);
+            border-color: #c4b5fd;
+            color: #fff;
+        }
+        .gallery-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            padding-top: 10px;
+            border-top: 1px solid rgba(51, 65, 85, 0.65);
+        }
+        .gallery-ctrl-group {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        .gallery-input, .gallery-select {
+            background: #0f172a;
+            border: 1px solid #334155;
+            color: #f1f5f9;
+            border-radius: 6px;
+            padding: 5px 10px;
+            font-size: 12px;
+        }
+        .gallery-input:focus, .gallery-select:focus { outline: none; border-color: #38bdf8; }
+        .gallery-grid {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 14px;
+        }
+        .gallery-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        .gallery-grid.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+        .gallery-grid.cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+        @media (max-width: 1400px) {
+            .gallery-grid.cols-6 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+            .gallery-grid.cols-5 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        }
+        @media (max-width: 1024px) {
+            .gallery-grid, .gallery-grid.cols-4, .gallery-grid.cols-5, .gallery-grid.cols-6 {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+            }
+        }
+        @media (max-width: 680px) {
+            .gallery-grid, .gallery-grid.cols-4, .gallery-grid.cols-5, .gallery-grid.cols-6 {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+        }
+        .gal-card {
+            background: rgba(15, 23, 42, 0.92);
+            border: 1px solid rgba(51, 65, 85, 0.85);
+            border-radius: 10px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+        }
+        .gal-card:hover {
+            transform: translateY(-3px);
+            border-color: #38bdf8;
+            box-shadow: 0 10px 24px rgba(2, 132, 199, 0.25);
+        }
+        .gal-img-wrap {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 1 / 1;
+            background: #0b1220;
+            overflow: hidden;
+            cursor: zoom-in;
+        }
+        .gal-img-wrap img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+            transition: transform 0.25s ease;
+        }
+        .gal-card:hover .gal-img-wrap img {
+            transform: scale(1.04);
+        }
+        .gal-overlay-tl {
+            position: absolute;
+            top: 7px;
+            left: 7px;
+            display: flex;
+            gap: 4px;
+            align-items: center;
+        }
+        .gal-rank-chip {
+            padding: 2px 7px;
+            border-radius: 5px;
+            font-size: 11px;
+            font-weight: 800;
+            font-family: ui-monospace, monospace;
+            background: rgba(15, 23, 42, 0.84);
+            color: #fff;
+            border: 1px solid rgba(148, 163, 184, 0.45);
+            backdrop-filter: blur(4px);
+        }
+        .gal-rank-chip.top3 {
+            background: linear-gradient(135deg, #d97706, #f59e0b);
+            border-color: #fde68a;
+            color: #fff;
+        }
+        .gal-comp-chip {
+            padding: 2px 6px;
+            border-radius: 5px;
+            font-size: 10px;
+            font-weight: 700;
+            background: rgba(217, 119, 6, 0.92);
+            color: #fff;
+        }
+        .gal-overlay-tr {
+            position: absolute;
+            top: 7px;
+            right: 7px;
+            padding: 2px 7px;
+            border-radius: 5px;
+            font-size: 10.5px;
+            font-weight: 600;
+            background: rgba(15, 23, 42, 0.82);
+            color: #c4b5fd;
+            border: 1px solid rgba(139, 92, 246, 0.5);
+            backdrop-filter: blur(4px);
+            max-width: 55%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .gal-overlay-bl {
+            position: absolute;
+            bottom: 7px;
+            left: 7px;
+            padding: 2px 7px;
+            border-radius: 5px;
+            font-size: 11px;
+            font-weight: 800;
+            font-family: ui-monospace, monospace;
+            background: rgba(220, 38, 38, 0.92);
+            color: #fff;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+        }
+        .gal-overlay-br {
+            position: absolute;
+            bottom: 7px;
+            right: 7px;
+            padding: 2px 7px;
+            border-radius: 5px;
+            font-size: 11px;
+            font-weight: 700;
+            font-family: ui-monospace, monospace;
+            background: rgba(6, 95, 70, 0.9);
+            color: #a7f3d0;
+            border: 1px solid rgba(52, 211, 153, 0.45);
+        }
+        .gal-body {
+            padding: 9px 10px 10px 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            flex: 1;
+        }
+        .gal-shop-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            font-size: 11.5px;
+        }
+        .gal-shop-name {
+            color: #38bdf8;
+            font-weight: 700;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .gal-title {
+            font-size: 12px;
+            color: #e2e8f0;
+            line-height: 1.35;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            min-height: 32px;
+        }
+        .gal-tags-wrap {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            margin-top: 2px;
+        }
+        .gal-mini-tag {
+            font-size: 10px;
+            padding: 1px 6px;
+            border-radius: 4px;
+            cursor: pointer;
+            white-space: nowrap;
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .gal-mini-sp {
+            background: rgba(56, 189, 248, 0.14);
+            color: #7dd3fc;
+            border: 1px solid rgba(56, 189, 248, 0.35);
+        }
+        .gal-mini-mkt {
+            background: rgba(244, 114, 182, 0.14);
+            color: #f9a8d4;
+            border: 1px solid rgba(244, 114, 182, 0.35);
+        }
+        .gal-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            margin-top: auto;
+            padding-top: 6px;
+            border-top: 1px solid rgba(51, 65, 85, 0.55);
+        }
+        .gal-btn-detail {
+            background: rgba(37, 99, 235, 0.22);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            color: #7dd3fc;
+            border-radius: 5px;
+            padding: 3px 8px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .gal-btn-detail:hover { background: #0284c7; color: #fff; }
+        /* 高清灯箱弹窗 */
+        .gal-lightbox-mask {
+            position: fixed;
+            inset: 0;
+            background: rgba(2, 6, 23, 0.86);
+            backdrop-filter: blur(6px);
+            z-index: 99999;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+        .gal-lightbox-mask.open { display: flex; }
+        .gal-lightbox-dialog {
+            background: #0f172a;
+            border: 1px solid rgba(56, 189, 248, 0.45);
+            border-radius: 14px;
+            width: min(1160px, 96vw);
+            max-height: 90vh;
+            display: grid;
+            grid-template-columns: minmax(340px, 520px) 1fr;
+            overflow: hidden;
+            box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+        }
+        @media (max-width: 900px) {
+            .gal-lightbox-dialog {
+                grid-template-columns: 1fr;
+                overflow-y: auto;
+            }
+        }
+        .gal-lb-left {
+            background: #020617;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            padding: 14px;
+        }
+        .gal-lb-left img {
+            max-width: 100%;
+            max-height: 76vh;
+            object-fit: contain;
+            border-radius: 8px;
+        }
+        .gal-lb-nav {
+            position: absolute;
+            top: 50%;
+            transform: translateY(-50%);
+            background: rgba(15, 23, 42, 0.82);
+            border: 1px solid rgba(148, 163, 184, 0.45);
+            color: #fff;
+            width: 36px;
+            height: 48px;
+            border-radius: 8px;
+            font-size: 18px;
+            cursor: pointer;
+        }
+        .gal-lb-nav:hover { background: #0284c7; border-color: #38bdf8; }
+        .gal-lb-prev { left: 10px; }
+        .gal-lb-next { right: 10px; }
+        .gal-lb-right {
+            padding: 18px 20px;
+            overflow-y: auto;
+            max-height: 90vh;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .gal-lb-ocr-box {
+            background: rgba(2, 6, 23, 0.72);
+            border: 1px solid #1e293b;
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-size: 12px;
+            color: #cbd5e1;
+            line-height: 1.65;
+            max-height: 170px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+        }
+        """
+
+        if "/* 🖼️ 主图视觉画廊 (卖点/促销点多维筛选 + 高清灯箱) 样式 */" not in content:
+            content = content.replace("    </style>\n</head>", gallery_css + "\n    </style>\n</head>", 1)
+
+        # 14.1 在顶部导航栏新增 Tab 7 按钮
+        if "switchNav('tab-image-gallery')" not in content:
+            content = content.replace(
+                """        <button class="tab-btn" onclick="switchNav('tab-main-images')">
+            <span>🖼️</span> 6. 主图视觉卖点与引流定价全景透视
+        </button>
+    </div>""",
+                """        <button class="tab-btn" onclick="switchNav('tab-main-images')">
+            <span>📊</span> 6. 主图视觉卖点与引流定价全景透视
+        </button>
+        <button class="tab-btn" onclick="switchNav('tab-image-gallery')" style="border-color: rgba(244, 114, 182, 0.45);">
+            <span>🖼️</span> 7. 主图视觉画廊 (卖点/促销多维筛选)
+        </button>
+    </div>""",
+                1
+            )
+
+        # 14.2 插入 Tab 7 画廊 DOM 容器与高清灯箱弹窗（紧跟在 #tab-main-images 结束标签之后）
+        gallery_html = """
+    <!-- TAB 7: 主图视觉画廊 (卖点 / 促销点 / 视觉形式 / 标价 多维筛选 + 高清灯箱) -->
+    <div id="tab-image-gallery" class="tab-content">
+        <div class="gallery-panel">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
+                <div>
+                    <h2 style="margin: 0; font-size: 16px; color: #fff; display: flex; align-items: center; gap: 8px;">
+                        <span>🖼️</span>
+                        <span>300 款床垫官方高清主图视觉画廊</span>
+                        <span id="gal-hit-badge" style="font-size: 12px; background: rgba(56, 189, 248, 0.18); border: 1px solid #38bdf8; color: #7dd3fc; padding: 2px 10px; border-radius: 999px;">命中 300 / 300 张</span>
+                    </h2>
+                    <p style="margin: 4px 0 0 0; font-size: 12px; color: #94a3b8;">
+                        基于 2026-12-07 全部 300 张最新主图 RapidOCR 真实画面解析，支持按<b>核心卖点</b>与<b>营销促销点</b>自由多选组合筛选，点击任意主图可打开高清灯箱查看 OCR 原文与 1.8m SKU 明细。
+                    </p>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <div class="tab1-agg-switcher" title="多选多个卖点或促销点时的匹配规则">
+                        <span class="agg-label">多选规则:</span>
+                        <button type="button" class="agg-pill-btn active" id="gal-mode-and" onclick="setGalleryMatchMode('AND')">交集 (同时满足)</button>
+                        <button type="button" class="agg-pill-btn" id="gal-mode-or" onclick="setGalleryMatchMode('OR')">并集 (任一满足)</button>
+                    </div>
+                    <button type="button" class="btn-export" onclick="resetGalleryFilters()" style="background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.45); color: #fca5a5;">
+                        ↺ 清空筛选
+                    </button>
+                </div>
+            </div>
+
+            <!-- 核心卖点筛选区 -->
+            <div class="gallery-filter-row">
+                <div class="gallery-filter-label" style="color: #7dd3fc;">🎯 核心卖点 (多选):</div>
+                <div class="gallery-tag-pills" id="gal-sp-pills"></div>
+            </div>
+
+            <!-- 营销促销点筛选区 -->
+            <div class="gallery-filter-row">
+                <div class="gallery-filter-label" style="color: #f9a8d4;">🎁 促销卖点 (多选):</div>
+                <div class="gallery-tag-pills" id="gal-mkt-pills"></div>
+            </div>
+
+            <!-- 视觉形式筛选区 -->
+            <div class="gallery-filter-row">
+                <div class="gallery-filter-label" style="color: #c4b5fd;">🎨 视觉形式 (多选):</div>
+                <div class="gallery-tag-pills" id="gal-vis-pills"></div>
+            </div>
+
+            <!-- 综合辅助筛选与排序工具栏 -->
+            <div class="gallery-toolbar">
+                <div class="gallery-ctrl-group">
+                    <input type="text" id="gal-search-input" class="gallery-input" style="width: 230px;" placeholder="🔍 搜索主图OCR文字/标题/店铺/ID..." oninput="renderImageGallery(true)">
+                    <select id="gal-price-tag-filter" class="gallery-select" onchange="renderImageGallery(true)">
+                        <option value="all">💰 全部主图 (标价+纯图)</option>
+                        <option value="priced">🏷️ 仅看有主图标价</option>
+                        <option value="deep_attract">🔥 仅看深度低价引流 (引流&lt;85%)</option>
+                        <option value="unpriced">🖼️ 仅看无标价纯视觉图</option>
+                    </select>
+                    <select id="gal-cat-filter" class="gallery-select" onchange="renderImageGallery(true)">
+                        <option value="all">📂 全部官方叶子类目</option>
+                    </select>
+                    <select id="gal-source-filter" class="gallery-select" onchange="renderImageGallery(true)">
+                        <option value="all">🌐 全部归属 (300款)</option>
+                        <option value="market">🌐 仅市场外部竞品</option>
+                        <option value="company">🏢 仅我方在榜自营</option>
+                    </select>
+                </div>
+                <div class="gallery-ctrl-group">
+                    <select id="gal-sort-select" class="gallery-select" onchange="renderImageGallery(true)">
+                        <option value="rank_asc">🏆 按排名升序 (No.1→300)</option>
+                        <option value="main_price_asc">💰 按主图标价从低到高</option>
+                        <option value="main_price_desc">💎 按主图标价从高到低</option>
+                        <option value="sku_min_asc">📉 按1.8m最低价从低到高</option>
+                        <option value="attract_asc">🔥 按低价引流度最猛排序</option>
+                    </select>
+                    <div class="tab1-agg-switcher" title="调整画廊每行展示图片数量">
+                        <span class="agg-label">每行:</span>
+                        <button type="button" class="agg-pill-btn" id="gal-cols-4" onclick="setGalleryCols(4)">4列</button>
+                        <button type="button" class="agg-pill-btn active" id="gal-cols-5" onclick="setGalleryCols(5)">5列</button>
+                        <button type="button" class="agg-pill-btn" id="gal-cols-6" onclick="setGalleryCols(6)">6列</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 画廊网格容器 -->
+        <div id="gal-grid-container" class="gallery-grid cols-5"></div>
+        <div id="gal-load-more-wrap" style="margin-top: 14px;"></div>
+    </div>
+
+    <!-- 高清主图灯箱详情弹窗 -->
+    <div id="gal-lightbox-mask" class="gal-lightbox-mask" onclick="if(event.target===this) closeGalleryLightbox()">
+        <div class="gal-lightbox-dialog">
+            <div class="gal-lb-left">
+                <button type="button" class="gal-lb-nav gal-lb-prev" onclick="stepGalleryLightbox(-1)" title="上一张 (←)">‹</button>
+                <img id="gal-lb-img" src="" alt="主图预览">
+                <button type="button" class="gal-lb-nav gal-lb-next" onclick="stepGalleryLightbox(1)" title="下一张 (→)">›</button>
+                <div id="gal-lb-counter" style="margin-top: 8px; font-size: 11.5px; color: #94a3b8; font-family: ui-monospace, monospace;">1 / 300</div>
+            </div>
+            <div class="gal-lb-right" id="gal-lb-info"></div>
+        </div>
+    </div>
+        """
+
+        if 'id="tab-image-gallery"' not in content:
+            content = content.replace(
+                """            <div id="tab6-cards-container" class="product-cards-container" style="max-height: 650px; overflow-y: auto; padding: 10px 4px;">
+                <!-- JS 动态渲染 -->
+            </div>
+        </div>
+    </div>""",
+                """            <div id="tab6-cards-container" class="product-cards-container" style="max-height: 650px; overflow-y: auto; padding: 10px 4px;">
+                <!-- JS 动态渲染 -->
+            </div>
+        </div>
+    </div>""" + gallery_html,
+                1
+            )
+
+        # 14.3 在 switchNav 中接入 tab-image-gallery 初始化
+        if "tabId === 'tab-image-gallery'" not in content:
+            content = content.replace(
+                """            } else if (tabId === 'tab-main-images') {
+                if (!window._TAB6_INITED) {
+                    initMainImagesTab();
+                    window._TAB6_INITED = true;
+                }
+            }""",
+                """            } else if (tabId === 'tab-main-images') {
+                if (!window._TAB6_INITED) {
+                    initMainImagesTab();
+                    window._TAB6_INITED = true;
+                }
+            } else if (tabId === 'tab-image-gallery') {
+                if (!window._GALLERY_INITED) {
+                    initImageGalleryTab();
+                    window._GALLERY_INITED = true;
+                } else {
+                    renderImageGallery(false);
+                }
+            }""",
+                1
+            )
+
+        # 14.4 注入主图画廊核心 JS 引擎与灯箱键盘交互
+        gallery_js = """
+        // =========================================================================
+        // 🖼️ TAB 7: 300 款官方高清主图视觉画廊引擎（卖点 / 促销点 / 视觉 / 标价多维筛选 + 灯箱）
+        // =========================================================================
+        const GALLERY_STATE = {
+            selectedSp: new Set(),
+            selectedMkt: new Set(),
+            selectedVis: new Set(),
+            matchMode: 'AND', // 'AND' | 'OR'
+            cols: 5,
+            limit: 60,
+            filteredList: [],
+            lightboxIdx: -1
+        };
+
+        function getGalleryImgInfo(p) {
+            const mid = (typeof MAIN_IMAGE_DATA !== 'undefined' && MAIN_IMAGE_DATA[p.rank]) || {};
+            return {
+                ocr_raw: p.ocr_raw || mid.ocr_raw || '',
+                ocr_lines: p.ocr_lines || mid.ocr_lines || [],
+                selling_points: p.selling_points || mid.selling_points || [],
+                marketing_text: p.marketing_text || mid.marketing_text || [],
+                visual_format: p.visual_format || mid.visual_format || [],
+                price_analysis: p.price_analysis || mid.price_analysis || {}
+            };
+        }
+
+        function initImageGalleryTab() {
+            const spCounts = {};
+            const mktCounts = {};
+            const visCounts = {};
+            const catCounts = {};
+
+            (DB.products || []).forEach(p => {
+                const info = getGalleryImgInfo(p);
+                info.selling_points.forEach(t => { spCounts[t] = (spCounts[t] || 0) + 1; });
+                info.marketing_text.forEach(t => { mktCounts[t] = (mktCounts[t] || 0) + 1; });
+                info.visual_format.forEach(t => { visCounts[t] = (visCounts[t] || 0) + 1; });
+                const cn = p.leaf_category_name || '未分类';
+                catCounts[cn] = (catCounts[cn] || 0) + 1;
+            });
+
+            const renderPills = (containerId, countsObj, typeClass, toggleFnName) => {
+                const el = document.getElementById(containerId);
+                if (!el) return;
+                const sorted = Object.entries(countsObj).sort((a, b) => b[1] - a[1]);
+                el.innerHTML = sorted.map(([name, cnt]) => `
+                    <button type="button" class="gal-pill ${typeClass}" data-tag="${escapeHtml(name)}" onclick="${toggleFnName}('${escapeJs(name)}')">
+                        ${escapeHtml(name)} <span style="opacity: 0.75;">(${cnt})</span>
+                    </button>
+                `).join('');
+            };
+
+            renderPills('gal-sp-pills', spCounts, 'sp-pill', 'toggleGallerySpTag');
+            renderPills('gal-mkt-pills', mktCounts, 'mkt-pill', 'toggleGalleryMktTag');
+            renderPills('gal-vis-pills', visCounts, 'vis-pill', 'toggleGalleryVisTag');
+
+            const catSel = document.getElementById('gal-cat-filter');
+            if (catSel) {
+                const sortedCats = Object.entries(catCounts).sort((a, b) => b[1] - a[1]);
+                catSel.innerHTML = `<option value="all">📂 全部官方叶子类目 (${DB.products.length}款)</option>` +
+                    sortedCats.map(([c, cnt]) => `<option value="${escapeHtml(c)}">${escapeHtml(c)} (${cnt}款)</option>`).join('');
+            }
+
+            if (!window._GAL_KB_BOUND) {
+                window._GAL_KB_BOUND = true;
+                document.addEventListener('keydown', (e) => {
+                    const mask = document.getElementById('gal-lightbox-mask');
+                    if (!mask || !mask.classList.contains('open')) return;
+                    if (e.key === 'Escape') closeGalleryLightbox();
+                    else if (e.key === 'ArrowLeft') stepGalleryLightbox(-1);
+                    else if (e.key === 'ArrowRight') stepGalleryLightbox(1);
+                });
+            }
+
+            renderImageGallery(true);
+        }
+
+        function syncGalleryPillUI() {
+            document.querySelectorAll('#gal-sp-pills .gal-pill').forEach(b => {
+                b.classList.toggle('active', GALLERY_STATE.selectedSp.has(b.getAttribute('data-tag')));
+            });
+            document.querySelectorAll('#gal-mkt-pills .gal-pill').forEach(b => {
+                b.classList.toggle('active', GALLERY_STATE.selectedMkt.has(b.getAttribute('data-tag')));
+            });
+            document.querySelectorAll('#gal-vis-pills .gal-pill').forEach(b => {
+                b.classList.toggle('active', GALLERY_STATE.selectedVis.has(b.getAttribute('data-tag')));
+            });
+        }
+
+        function toggleGallerySpTag(tag) {
+            if (GALLERY_STATE.selectedSp.has(tag)) GALLERY_STATE.selectedSp.delete(tag);
+            else GALLERY_STATE.selectedSp.add(tag);
+            syncGalleryPillUI();
+            renderImageGallery(true);
+        }
+
+        function toggleGalleryMktTag(tag) {
+            if (GALLERY_STATE.selectedMkt.has(tag)) GALLERY_STATE.selectedMkt.delete(tag);
+            else GALLERY_STATE.selectedMkt.add(tag);
+            syncGalleryPillUI();
+            renderImageGallery(true);
+        }
+
+        function toggleGalleryVisTag(tag) {
+            if (GALLERY_STATE.selectedVis.has(tag)) GALLERY_STATE.selectedVis.delete(tag);
+            else GALLERY_STATE.selectedVis.add(tag);
+            syncGalleryPillUI();
+            renderImageGallery(true);
+        }
+
+        function setGalleryMatchMode(mode) {
+            GALLERY_STATE.matchMode = (mode === 'OR' ? 'OR' : 'AND');
+            document.getElementById('gal-mode-and')?.classList.toggle('active', GALLERY_STATE.matchMode === 'AND');
+            document.getElementById('gal-mode-or')?.classList.toggle('active', GALLERY_STATE.matchMode === 'OR');
+            renderImageGallery(true);
+        }
+
+        function setGalleryCols(cols) {
+            GALLERY_STATE.cols = cols;
+            const grid = document.getElementById('gal-grid-container');
+            if (grid) {
+                grid.classList.remove('cols-4', 'cols-5', 'cols-6');
+                grid.classList.add('cols-' + cols);
+            }
+            [4, 5, 6].forEach(c => {
+                document.getElementById('gal-cols-' + c)?.classList.toggle('active', c === cols);
+            });
+        }
+
+        function resetGalleryFilters() {
+            GALLERY_STATE.selectedSp.clear();
+            GALLERY_STATE.selectedMkt.clear();
+            GALLERY_STATE.selectedVis.clear();
+            GALLERY_STATE.matchMode = 'AND';
+            document.getElementById('gal-mode-and')?.classList.add('active');
+            document.getElementById('gal-mode-or')?.classList.remove('active');
+            const sInput = document.getElementById('gal-search-input');
+            if (sInput) sInput.value = '';
+            const pSel = document.getElementById('gal-price-tag-filter');
+            if (pSel) pSel.value = 'all';
+            const cSel = document.getElementById('gal-cat-filter');
+            if (cSel) cSel.value = 'all';
+            const srcSel = document.getElementById('gal-source-filter');
+            if (srcSel) srcSel.value = 'all';
+            const sortSel = document.getElementById('gal-sort-select');
+            if (sortSel) sortSel.value = 'rank_asc';
+            syncGalleryPillUI();
+            renderImageGallery(true);
+        }
+
+        function loadMoreGalleryItems(step) {
+            if (step === 9999) GALLERY_STATE.limit = 9999;
+            else GALLERY_STATE.limit += step;
+            renderImageGallery(false);
+        }
+
+        function renderImageGallery(resetLimit = false) {
+            if (resetLimit) GALLERY_STATE.limit = 60;
+
+            const kw = (document.getElementById('gal-search-input')?.value || '').trim().toLowerCase();
+            const kwTokens = kw ? kw.split(/[\\s,，|/／]+/).filter(Boolean) : [];
+            const priceFilter = document.getElementById('gal-price-tag-filter')?.value || 'all';
+            const catFilter = document.getElementById('gal-cat-filter')?.value || 'all';
+            const srcFilter = document.getElementById('gal-source-filter')?.value || 'all';
+            const sortMode = document.getElementById('gal-sort-select')?.value || 'rank_asc';
+
+            const selSp = Array.from(GALLERY_STATE.selectedSp);
+            const selMkt = Array.from(GALLERY_STATE.selectedMkt);
+            const selVis = Array.from(GALLERY_STATE.selectedVis);
+            const allSelectedTags = [
+                ...selSp.map(t => ({ group: 'sp', tag: t })),
+                ...selMkt.map(t => ({ group: 'mkt', tag: t })),
+                ...selVis.map(t => ({ group: 'vis', tag: t }))
+            ];
+
+            let list = (DB.products || []).map(p => ({ p, info: getGalleryImgInfo(p) })).filter(({ p, info }) => {
+                if (srcFilter === 'company' && !p.is_company) return false;
+                if (srcFilter === 'market' && p.is_company) return false;
+                if (catFilter !== 'all' && (p.leaf_category_name || '未分类') !== catFilter) return false;
+
+                const pa = info.price_analysis || {};
+                const hasMainP = (pa.main_image_price !== null && pa.main_image_price !== undefined);
+                if (priceFilter === 'priced' && !hasMainP) return false;
+                if (priceFilter === 'unpriced' && hasMainP) return false;
+                if (priceFilter === 'deep_attract' && (!hasMainP || !(pa.attraction_ratio > 0 && pa.attraction_ratio < 85))) return false;
+
+                if (allSelectedTags.length > 0) {
+                    const checkTag = ({ group, tag }) => {
+                        if (group === 'sp') return info.selling_points.includes(tag);
+                        if (group === 'mkt') return info.marketing_text.includes(tag);
+                        return info.visual_format.includes(tag);
+                    };
+                    if (GALLERY_STATE.matchMode === 'AND') {
+                        if (!allSelectedTags.every(checkTag)) return false;
+                    } else {
+                        if (!allSelectedTags.some(checkTag)) return false;
+                    }
+                }
+
+                if (kwTokens.length > 0) {
+                    const hay = `${p.title || ''} ${p.shop || ''} ${p.itemId || ''} ${p.leaf_category_name || ''} ${info.ocr_raw || ''} ${info.selling_points.join(' ')} ${info.marketing_text.join(' ')}`.toLowerCase();
+                    if (!kwTokens.every(tok => hay.includes(tok))) return false;
+                }
+                return true;
+            });
+
+            // 排序
+            list.sort((a, b) => {
+                const paA = a.info.price_analysis || {}, paB = b.info.price_analysis || {};
+                if (sortMode === 'main_price_asc') {
+                    const vA = paA.main_image_price ?? 9999999, vB = paB.main_image_price ?? 9999999;
+                    return vA - vB;
+                } else if (sortMode === 'main_price_desc') {
+                    const vA = paA.main_image_price ?? -1, vB = paB.main_image_price ?? -1;
+                    return vB - vA;
+                } else if (sortMode === 'sku_min_asc') {
+                    return (a.p.min_price || 9999999) - (b.p.min_price || 9999999);
+                } else if (sortMode === 'attract_asc') {
+                    const vA = paA.attraction_ratio ?? 99999, vB = paB.attraction_ratio ?? 99999;
+                    return vA - vB;
+                }
+                return (a.p.rank || 999) - (b.p.rank || 999);
+            });
+
+            GALLERY_STATE.filteredList = list;
+            const totalAll = (DB.products || []).length || 300;
+            const badgeEl = document.getElementById('gal-hit-badge');
+            if (badgeEl) {
+                const pct = ((list.length / totalAll) * 100).toFixed(1);
+                badgeEl.innerText = `命中 ${list.length} / ${totalAll} 张主图 (${pct}%)`;
+            }
+
+            const grid = document.getElementById('gal-grid-container');
+            const moreWrap = document.getElementById('gal-load-more-wrap');
+            if (!grid) return;
+
+            if (list.length === 0) {
+                grid.innerHTML = `<div style="grid-column: 1 / -1; text-align: center; padding: 60px 20px; color: #94a3b8; background: rgba(15,23,42,0.7); border: 1px dashed #334155; border-radius: 10px;">🖼️ 没有找到同时符合当前卖点/促销点筛选条件的主图，请尝试切换【并集】或点击【清空筛选】。</div>`;
+                if (moreWrap) moreWrap.innerHTML = '';
+                return;
+            }
+
+            const displayed = list.slice(0, GALLERY_STATE.limit);
+            grid.innerHTML = displayed.map(({ p, info }, idx) => {
+                const pa = info.price_analysis || {};
+                const hasMainP = (pa.main_image_price !== null && pa.main_image_price !== undefined);
+                const mainPriceBadge = hasMainP
+                    ? `<div class="gal-overlay-bl" title="${escapeHtml(pa.main_image_price_raw || '')}">主图 ¥${pa.main_image_price}${pa.attraction_ratio ? ' · ' + pa.attraction_ratio + '%' : ''}</div>`
+                    : '';
+                const skuMinBadge = p.min_price
+                    ? `<div class="gal-overlay-br" title="1.8m SKU最低到手价">1.8m ¥${p.min_price}起</div>`
+                    : '';
+                const spTagsHtml = info.selling_points.slice(0, 3).map(t =>
+                    `<span class="gal-mini-tag gal-mini-sp" onclick="toggleGallerySpTag('${escapeJs(t)}')" title="点击筛选卖点: ${escapeHtml(t)}">🎯${escapeHtml(t)}</span>`
+                ).join('');
+                const mktTagsHtml = info.marketing_text.slice(0, 3).map(t =>
+                    `<span class="gal-mini-tag gal-mini-mkt" onclick="toggleGalleryMktTag('${escapeJs(t)}')" title="点击筛选促销点: ${escapeHtml(t)}">🎁${escapeHtml(t)}</span>`
+                ).join('');
+
+                return `
+                    <div class="gal-card">
+                        <div class="gal-img-wrap" onclick="openGalleryLightbox(${idx})" title="点击放大查看高清主图、OCR完整文案与1.8m SKU明细">
+                            <img src="${p.main_img_url || ''}" loading="lazy" alt="${escapeHtml(p.title)}" onerror="this.src='https://img.alicdn.com/bao/uploaded/i2/item_pic.jpg'">
+                            <div class="gal-overlay-tl">
+                                <span class="gal-rank-chip ${p.rank <= 3 ? 'top3' : ''}">No.${p.rank}</span>
+                                ${p.is_company ? '<span class="gal-comp-chip">🏢自营</span>' : ''}
+                            </div>
+                            ${p.leaf_category_name ? `<div class="gal-overlay-tr" title="${escapeHtml(p.category_path || p.leaf_category_name)}">🏷️ ${escapeHtml(p.leaf_category_name)}</div>` : ''}
+                            ${mainPriceBadge}
+                            ${skuMinBadge}
+                        </div>
+                        <div class="gal-body">
+                            <div class="gal-shop-row">
+                                <span class="gal-shop-name" title="${escapeHtml(p.shop)}">${escapeHtml(p.shop)}</span>
+                                <span style="font-size: 10.5px; color: #64748b; font-family: ui-monospace, monospace;">${p.sku_count || 0}SKU</span>
+                            </div>
+                            <div class="gal-title" title="${escapeHtml(p.title)}">${escapeHtml(p.title)}</div>
+                            <div class="gal-tags-wrap">
+                                ${spTagsHtml}
+                                ${mktTagsHtml}
+                            </div>
+                            <div class="gal-footer">
+                                <button type="button" class="gal-btn-detail" onclick="openGalleryLightbox(${idx})">🔍 大图与OCR</button>
+                                <a href="${getTmallDetailUrl(p.itemId) || p.link}" target="_blank" rel="noopener noreferrer" class="btn-export" style="font-size: 11px; padding: 2px 7px; text-decoration: none;">天猫 ↗</a>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            if (moreWrap) {
+                if (list.length > displayed.length) {
+                    moreWrap.innerHTML = `
+                        <div class="load-more-bar">
+                            <div class="load-more-info">已加载 <b>${displayed.length}</b> 张主图（共命中 <b>${list.length}</b> 张）</div>
+                            <div class="load-more-actions">
+                                <button type="button" class="btn-load-more" onclick="loadMoreGalleryItems(60)">👇 继续加载 60 张</button>
+                                <button type="button" class="btn-load-all" onclick="loadMoreGalleryItems(9999)">⚡ 显示全部 (${list.length}张)</button>
+                            </div>
+                        </div>
+                    `;
+                } else {
+                    moreWrap.innerHTML = '';
+                }
+            }
+        }
+
+        function openGalleryLightbox(idx) {
+            const list = GALLERY_STATE.filteredList;
+            if (!list || idx < 0 || idx >= list.length) return;
+            GALLERY_STATE.lightboxIdx = idx;
+            const { p, info } = list[idx];
+            const pa = info.price_analysis || {};
+
+            const mask = document.getElementById('gal-lightbox-mask');
+            const img = document.getElementById('gal-lb-img');
+            const counter = document.getElementById('gal-lb-counter');
+            const infoBox = document.getElementById('gal-lb-info');
+            if (!mask || !img || !infoBox) return;
+
+            img.src = p.main_img_url || '';
+            if (counter) counter.innerText = `${idx + 1} / ${list.length} (支持键盘 ← / → 切换，ESC 关闭)`;
+
+            const hasMainP = (pa.main_image_price !== null && pa.main_image_price !== undefined);
+            const skuPreviewRows = (p.skus || []).slice(0, 8).map(s => `
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; border-bottom:1px solid rgba(51,65,85,0.45); font-size:11.5px;">
+                    <span style="color:#e2e8f0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(s.name)}</span>
+                    <span style="white-space:nowrap; font-family:ui-monospace, monospace; color:#34d399; font-weight:700;">¥${s.price ?? '-'}</span>
+                </div>
+            `).join('');
+
+            infoBox.innerHTML = `
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+                    <div>
+                        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
+                            <span class="gal-rank-chip ${p.rank <= 3 ? 'top3' : ''}">No.${p.rank}</span>
+                            ${p.is_company ? '<span class="gal-comp-chip">🏢 我方自营</span>' : '<span style="font-size:11px; color:#38bdf8; background:rgba(56,189,248,0.14); border:1px solid #0284c7; padding:1px 6px; border-radius:4px;">🌐 市场竞品</span>'}
+                            ${p.category_path ? `<span style="font-size:11px; color:#c4b5fd; background:rgba(139,92,246,0.15); border:1px solid rgba(139,92,246,0.4); padding:1px 7px; border-radius:4px;">🏷️ ${escapeHtml(p.category_path)}</span>` : ''}
+                        </div>
+                        <div style="font-size:15px; font-weight:700; color:#fff; line-height:1.4;">${escapeHtml(p.title)}</div>
+                        <div style="font-size:12px; color:#94a3b8; margin-top:4px;">
+                            店铺: <b style="color:#38bdf8;">${escapeHtml(p.shop)}</b> ｜ ID: <code style="color:#fbbf24;">${p.itemId}</code>
+                            <button type="button" class="item-id-copy-btn" onclick="copyItemId('${p.itemId}', event)" style="margin-left:4px;">📋</button>
+                            <a href="${getTmallDetailUrl(p.itemId) || p.link}" target="_blank" rel="noopener noreferrer" style="margin-left:8px; color:#34d399; font-weight:700; text-decoration:none;">查看天猫原页 ↗</a>
+                        </div>
+                    </div>
+                    <button type="button" onclick="closeGalleryLightbox()" style="background:rgba(239,68,68,0.18); border:1px solid rgba(239,68,68,0.45); color:#fca5a5; border-radius:6px; padding:4px 10px; cursor:pointer; font-weight:700;">✕</button>
+                </div>
+
+                <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; background:rgba(30,41,59,0.7); border:1px solid #334155; border-radius:8px; padding:10px;">
+                    <div>
+                        <div style="font-size:11px; color:#94a3b8;">主图真实标价</div>
+                        <div style="font-size:16px; font-weight:800; color:#f87171; font-family:ui-monospace, monospace;">${hasMainP ? '¥' + pa.main_image_price : '无标价'}</div>
+                        <div style="font-size:10.5px; color:#94a3b8;">${escapeHtml(pa.main_image_price_raw || '纯视觉展示')}</div>
+                    </div>
+                    <div>
+                        <div style="font-size:11px; color:#94a3b8;">1.8m SKU 价格段</div>
+                        <div style="font-size:14px; font-weight:800; color:#34d399; font-family:ui-monospace, monospace;">¥${p.min_price || '-'} ~ ¥${p.max_price || '-'}</div>
+                        <div style="font-size:10.5px; color:#94a3b8;">中位 ¥${p.median_price || '-'} · ${p.sku_count || 0}个SKU</div>
+                    </div>
+                    <div>
+                        <div style="font-size:11px; color:#94a3b8;">主图引流定位</div>
+                        <div style="font-size:12.5px; font-weight:700; color:#fbbf24;">${pa.attraction_ratio ? '引流度 ' + pa.attraction_ratio + '%' : '-'}</div>
+                        <div style="font-size:10.5px; color:#cbd5e1;">${escapeHtml(pa.attraction_level || '无主图标价')}</div>
+                    </div>
+                </div>
+
+                <div>
+                    <div style="font-size:12px; font-weight:700; color:#7dd3fc; margin-bottom:5px;">🎯 主图核心卖点 (${info.selling_points.length})</div>
+                    <div class="gal-tags-wrap">
+                        ${info.selling_points.length ? info.selling_points.map(t => `<span class="gal-mini-tag gal-mini-sp">🎯 ${escapeHtml(t)}</span>`).join('') : '<span style="font-size:11.5px; color:#64748b;">未识别到明显材质卖点词</span>'}
+                    </div>
+                </div>
+
+                <div>
+                    <div style="font-size:12px; font-weight:700; color:#f9a8d4; margin-bottom:5px;">🎁 主图营销促销点 (${info.marketing_text.length})</div>
+                    <div class="gal-tags-wrap">
+                        ${info.marketing_text.length ? info.marketing_text.map(t => `<span class="gal-mini-tag gal-mini-mkt">🎁 ${escapeHtml(t)}</span>`).join('') : '<span style="font-size:11.5px; color:#64748b;">无明显促销文案</span>'}
+                    </div>
+                </div>
+
+                <div>
+                    <div style="font-size:12px; font-weight:700; color:#c4b5fd; margin-bottom:5px;">📝 主图 RapidOCR 完整识别文案</div>
+                    <div class="gal-lb-ocr-box">${escapeHtml(info.ocr_lines && info.ocr_lines.length ? info.ocr_lines.join('  |  ') : (info.ocr_raw || '（纯视觉实拍图，无显著文字）'))}</div>
+                </div>
+
+                <div>
+                    <div style="font-size:12px; font-weight:700; color:#34d399; margin-bottom:4px;">📋 该商品 1.8m SKU 速览 (前 ${Math.min(8, (p.skus || []).length)} / ${(p.skus || []).length} 个)</div>
+                    <div style="max-height: 150px; overflow-y: auto;">${skuPreviewRows}</div>
+                </div>
+            `;
+
+            mask.classList.add('open');
+        }
+
+        function closeGalleryLightbox() {
+            document.getElementById('gal-lightbox-mask')?.classList.remove('open');
+        }
+
+        function stepGalleryLightbox(delta) {
+            const list = GALLERY_STATE.filteredList;
+            if (!list || list.length === 0) return;
+            const nextIdx = (GALLERY_STATE.lightboxIdx + delta + list.length) % list.length;
+            openGalleryLightbox(nextIdx);
+        }
+        """
+
+        if "function initImageGalleryTab()" not in content:
+            content = content.replace(
+                "function initMainImagesTab() {",
+                gallery_js + "\n        function initMainImagesTab() {",
+                1
+            )
+
         with open(target_file, "w", encoding="utf-8") as f:
             f.write(content)
         print(f"  ✅ 成功更新大屏 HTML: {os.path.basename(target_file)}")
