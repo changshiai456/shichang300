@@ -1,0 +1,485 @@
+# -*- coding: utf-8 -*-
+"""
+=============================================================================
+2026-12-07 市场 TOP 300 床垫最新主图【全量下载 + RapidOCR 真实画面解析引擎】
+=============================================================================
+核心功能：
+1. 并发下载全部 300 款商品的 2026-12-07 最新官方高清主图（按 itemId 存储，杜绝按排名错图）
+2. 调用本地 RapidOCR 逐图提取真实画面文字与坐标框（含文字行、全文、置信度）
+3. 智能结构化解析：
+   - 核心卖点标签（selling_points）：严格基于主图真实画面文字提取
+   - 营销促销点（marketing_text）：国补/百亿补贴、免费试睡、买赠、免息、送装、爆款榜单等
+   - 主图真实价格标注（price_analysis）：结合 OCR 坐标邻近度与排除规则（剔除赠品价值/满减门槛/年份/天数/尺寸），
+     对比 1.8m 真实 SKU 最低/中位/最高价，自动计算低价引流度（%）与价差
+   - 视觉呈现形式（visual_format）：结合文字密度、认证背书与 OpenCV 画面特征自动分类
+4. 导出：
+   - main_images_full_analysis_20261207.json（按 itemId 索引的完整主图解析库）
+   - main_images_full_analysis_20261207.csv（Excel 可直接打开的 300 款主图解析明细表）
+=============================================================================
+"""
+import os
+import sys
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8')
+
+import re
+import json
+import csv
+import time
+import urllib.request
+import concurrent.futures
+import numpy as np
+import cv2
+from rapidocr_onnxruntime import RapidOCR
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CATALOG_FILE = os.path.join(BASE_DIR, "market_top300_products_catalog.json")
+SKU_FILE = os.path.join(BASE_DIR, "market_mattress_300_18m_skus.json")
+IMG_DIR = os.path.join(BASE_DIR, "market_images_20261207")
+OUT_JSON = os.path.join(BASE_DIR, "main_images_full_analysis_20261207.json")
+OUT_CSV = os.path.join(BASE_DIR, "main_images_full_analysis_20261207.csv")
+
+os.makedirs(IMG_DIR, exist_ok=True)
+
+
+def download_one_image(task):
+    rank, item_id, url = task
+    out_path = os.path.join(IMG_DIR, f"{item_id}.jpg")
+    if os.path.exists(out_path) and os.path.getsize(out_path) > 2000:
+        return item_id, out_path, True, "cached"
+
+    if not url:
+        return item_id, "", False, "empty_url"
+
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    "Referer": "https://detail.tmall.com/"
+                }
+            )
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                raw = resp.read()
+            if len(raw) < 1000:
+                raise ValueError("image too small")
+            arr = np.frombuffer(raw, dtype=np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            if img is None:
+                raise ValueError("cv2 decode failed")
+            cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 92])[1].tofile(out_path)
+            return item_id, out_path, True, "downloaded"
+        except Exception as e:
+            if attempt == 2:
+                return item_id, "", False, str(e)
+            time.sleep(0.5 + attempt * 0.5)
+    return item_id, "", False, "unknown"
+
+
+# ==================== 主图卖点 / 营销点 / 视觉形式 规则库 ====================
+SELLING_POINT_RULES = [
+    ("天然乳胶释压", ["乳胶", "泰国乳胶", "特拉雷", "邓禄普", "93%乳胶", "90%乳胶"]),
+    ("0胶水环保", ["0胶", "零胶", "无胶", "纯物理", "超声波", "热压", "0甲醛", "无甲醛", "零甲醛", "环保"]),
+    ("人体工学护腰护脊", ["护脊", "护腰", "舒脊", "撑腰", "人体工学", "分区支撑", "七区", "7区", "九区", "9区", "三区", "3区", "偏硬", "加硬", "硬护脊"]),
+    ("独立袋装静音弹簧", ["独立袋", "独袋", "独立弹簧", "独立簧", "静音弹簧", "抗干扰", "美姿", "妙而扣", "四叶草", "弹簧"]),
+    ("天然黄麻/硬核护脊", ["黄麻", "s型黄麻", "孟加拉黄麻"]),
+    ("硬质椰棕承托", ["椰棕", "山棕", "3e椰棕", "竹炭棕", "棕榈", "硬棕"]),
+    ("母婴A类抗菌防螨", ["a类", "母婴", "抗菌", "防螨", "抑菌", "除螨", "婴幼儿", "亲肤面料", "天丝", "华夫格", "有机棉"]),
+    ("0压记忆棉深睡", ["记忆棉", "0压", "零压", "慢回弹", "非温感", "绵"]),
+    ("3D空气纤维透气", ["空气纤维", "3d", "4d", "透气网", "蜂窝透气", "排湿", "深呼吸"]),
+    ("双面双睡感", ["双面", "软硬两用", "软硬双睡感", "两面睡", "a面", "b面", "可调睡感", "睡感可调", "模块化"]),
+    ("全拆洗可视化", ["可拆", "拆洗", "可水洗", "拉链", "可视化", "看得见"]),
+    ("AI智能电动调节", ["智能床垫", "智能调节", "ai智能", "ai床垫", "ai睡眠", "电动", "气囊", "按摩", "止鼾", "鸿蒙", "遥控", "升降"]),
+    ("五星级酒店睡感", ["五星", "酒店", "希尔顿", "喜来登", "威斯汀", "洲际", "万豪", "星级"]),
+    ("压缩卷包/便携收纳", ["卷包", "压缩", "折叠", "盒子", "便携", "收纳", "榻榻米", "宿舍"]),
+    ("控温透气/凉感科技", ["控温", "恒温", "凉感", "冰丝", "凝胶", "石墨烯", "散热"]),
+]
+
+MARKETING_RULES = [
+    ("平台/政府大额补贴", ["补贴", "国补", "政府补贴", "百亿补贴", "以旧换新补贴", "平台加补", "消费券", "88vip"]),
+    ("热销爆款背书", ["爆款", "热销", "销量", "累计", "第一", "top1", "top 1", "第1", "榜首", "榜单", "蝉联", "万人", "万张", "w+"]),
+    ("免费试睡保障", ["试睡", "100天", "100晚", "180天", "365天", "不满意", "免费退"]),
+    ("买赠高价值赠品", ["下单赠", "买赠", "加赠", "立赠", "送枕", "赠枕", "乳胶枕", "护颈枕", "蓬蓬枕", "眼罩", "抱枕", "四件套", "价值", "床笠", "好礼", "礼盒"]),
+    ("免费送装一体", ["送装", "送货上门", "免费入户", "上门安装", "包邮", "顺丰", "包安装", "免费取旧", "以旧换新"]),
+    ("花呗免息分期", ["免息", "分期", "花呗", "3期", "6期", "12期", "24期"]),
+    ("超长弹簧质保", ["质保", "保修", "年质保", "终身", "只换不修"]),
+    ("官方正品权威背书", ["官方", "旗舰店", "正品", "老爸测评", "老爸抽检", "代言人", "认证", "专利", "实验室", "检测", "院士", "脊医", "ica"]),
+    ("限时大促/立减直降", ["立减", "直降", "狂欢", "双12", "双十二", "年终", "秒杀", "限量", "限时", "券后", "到手价", "折", "满减", "抵扣", "淘金币", "立省"]),
+    ("价保承诺", ["保价", "价保", "买贵必赔", "退差"]),
+]
+
+
+def extract_tags(ocr_text, rules):
+    low = (ocr_text or "").lower()
+    matched = []
+    for label, kws in rules:
+        if any(k.lower() in low for k in kws):
+            matched.append(label)
+    return matched
+
+
+def extract_main_image_price(ocr_items, sku_min, sku_max):
+    """
+    结合 RapidOCR 文本与坐标框，精准识别主图上标注的真实商品到手价/补贴价：
+    1. 优先识别带明确价格锚点词（到手价/补贴价/券后价/折后价/活动价/预估价/￥/¥）的同行数字；
+    2. 若锚点词与大字号数字分属相邻 OCR 框，按空间距离 + 字号高度联合匹配；
+    3. 严格过滤赠品价值（价值199元）、满减/立减金额（满1000/立减500/抵扣100）、年份(2024-2026)、
+       床垫尺寸(1800/2000/1500/1200)、试睡天数(100/180/365)、质保年数、百分比(15%/20%)等干扰数字。
+    """
+    if not ocr_items:
+        return None, ""
+
+    # 预处理每个 OCR 框的几何特征
+    boxes_info = []
+    for box, text, score in ocr_items:
+        t = (text or "").strip()
+        if not t:
+            continue
+        xs = [pt[0] for pt in box]
+        ys = [pt[1] for pt in box]
+        cx = sum(xs) / 4.0
+        cy = sum(ys) / 4.0
+        h = max(ys) - min(ys)
+        w = max(xs) - min(xs)
+        boxes_info.append({
+            "text": t, "cx": cx, "cy": cy, "x1": min(xs), "x2": max(xs),
+            "y1": min(ys), "y2": max(ys), "h": h, "w": w, "score": score
+        })
+
+    # 干扰语境正则（整行命中则绝不当作商品主标价）
+    NOISE_LINE_RE = re.compile(
+        r'(价值|赠|送|满\d|实付满|立减|至高减|最高减|再减|立省|抵扣|抵\d|券满|封顶|免单|销量|热销|累计|'
+        r'试睡|保价|质保|免息|期|天|晚|年|cm|mm|厘米|公分|万|w\+|%|折|小时|分钟|次|张|件|个|元券|红包|定金|订金|尾款)',
+        re.IGNORECASE
+    )
+    PRICE_ANCHOR_RE = re.compile(
+        r'(到手价|补贴后|国补后|国补价|补贴价|券后价|券后|预估价|预估|活动价|狂欢价|大促价|惊爆价|秒杀价|参考价|折后价|会员价|价[：:]|¥|￥)',
+        re.IGNORECASE
+    )
+
+    # 合理价格区间参考
+    min_bound = 50.0
+    max_bound = 60000.0
+    if sku_min and sku_min > 0:
+        min_bound = max(40.0, sku_min * 0.22)
+    if sku_max and sku_max > 0:
+        max_bound = max(max_bound, sku_max * 2.5)
+        upper_soft = sku_max * 1.85
+    else:
+        upper_soft = 50000.0
+
+    def is_plausible_price(val, line_text):
+        if val < min_bound or val > max_bound:
+            return False
+        # 剔除常见年份/尺寸伪价格（除非带有明确 ¥/￥ 或 到手价 字样）
+        has_strong_sym = bool(re.search(r'[¥￥]|到手价|补贴价|券后', line_text))
+        if not has_strong_sym:
+            if val in (2023, 2024, 2025, 2026, 2027, 1800, 2000, 1500, 1200, 1350, 100, 180, 365, 9999):
+                return False
+        if sku_max and sku_max > 0 and val > upper_soft and not has_strong_sym:
+            return False
+        return True
+
+    candidates = []
+
+    # 策略 1：同行直接提取（如 "到手价￥2210" / "¥1699起" / "补贴价: 1580"）
+    for b in boxes_info:
+        t = b["text"]
+        if NOISE_LINE_RE.search(t) and not re.search(r'(到手价|补贴价|券后价|国补后|预估)', t):
+            continue
+        # 剔除括号内的赠品价值如（价值199元）后再匹配
+        t_clean = re.sub(r'[（(][^）)]*(?:价值|立减|满\d|赠)[^）)]*[）)]', '', t)
+        m_list = list(re.finditer(r'(?:(?:到手价|补贴后|国补后|国补价|补贴价|券后价|券后|预估价|预估|活动价|狂欢价|大促价|参考价|折后价|会员价)[^\d]{0,8}|[¥￥]\s*)(\d{2,5}(?:\.\d{1,2})?)', t_clean))
+        for m in m_list:
+            val = float(m.group(1))
+            if is_plausible_price(val, t_clean):
+                # 权重：明确标有 到手价/补贴价/券后 权重最高
+                weight = 100
+                if re.search(r'(到手价|补贴后|国补后|补贴价|券后)', t_clean):
+                    weight = 140
+                candidates.append((weight + min(b["h"] * 0.5, 40), val, t))
+
+    # 策略 2：跨框邻近提取（锚点词在一框，大字纯数字在紧邻框，如 "补贴到手价" + "2635"）
+    anchor_boxes = [b for b in boxes_info if PRICE_ANCHOR_RE.search(b["text"]) and not re.search(r'(价值|赠|立减|立省|满\d|红包|券满)', b["text"])]
+    num_boxes = []
+    for b in boxes_info:
+        t = b["text"].strip()
+        if NOISE_LINE_RE.search(t):
+            continue
+        # 纯数字或带 ¥/起 的数字框
+        m_pure = re.fullmatch(r'[¥￥]?\s*(\d{2,5}(?:\.\d{1,2})?)\s*(?:元|起|元起)?', t)
+        if m_pure:
+            val = float(m_pure.group(1))
+            if is_plausible_price(val, t):
+                num_boxes.append((b, val))
+
+    for ab in anchor_boxes:
+        is_strong_anchor = bool(re.search(r'(到手价|补贴后|国补后|补贴价|券后|预估|活动价|折后)', ab["text"]))
+        for nb, val in num_boxes:
+            dx = abs(nb["cx"] - ab["cx"])
+            dy = abs(nb["cy"] - ab["cy"])
+            # 在锚点框右侧或下方/上方合理邻近范围内
+            max_dist = max(ab["h"], nb["h"]) * 5.0 + 120
+            if dx < max_dist and dy < max(ab["h"], nb["h"]) * 3.5 + 80:
+                dist = (dx ** 2 + dy ** 2) ** 0.5
+                score = (135 if is_strong_anchor else 95) + min(nb["h"] * 0.6, 45) - dist * 0.12
+                candidates.append((score, val, f"{ab['text']} {nb['text']}"))
+
+    if not candidates:
+        return None, ""
+
+    candidates.sort(key=lambda x: -x[0])
+    best_score, best_price, best_raw = candidates[0]
+    best_price = int(best_price) if float(best_price).is_integer() else round(best_price, 2)
+    return best_price, best_raw[:45]
+
+
+def analyze_visual_format(img_path, ocr_lines, selling_points, marketing_text):
+    """结合 OCR 文本特征与 OpenCV 画面特征，判定主图视觉呈现形式"""
+    formats = []
+    full_text = " ".join(ocr_lines)
+    low = full_text.lower()
+    char_cnt = len(re.sub(r'\s+', '', full_text))
+
+    # 1. 促销大字报判定
+    if len(marketing_text) >= 2 or char_cnt >= 38 or any(k in low for k in ["补贴", "立减", "到手价", "狂欢", "双12", "百亿补贴", "买赠"]):
+        formats.append("促销大字报冲击型")
+
+    # 2. 3D 分层 / 剖面结构透视判定
+    if any(k in low for k in ["剖面", "分层", "结构", "可拆", "透视", "芯材", "重支撑", "层舒适", "可视化"]):
+        formats.append("3D分层结构透视")
+
+    # 3. 质检认证与权威背书判定
+    if any(k in low for k in ["认证", "检测", "老爸", "专利", "代言人", "实验室", "a类", "母婴", "0甲醛", "top1", "榜首", "第一"]):
+        formats.append("质检认证与权威背书")
+
+    # 4. OpenCV 检测白底/极简棚拍 vs 卧室场景沉浸
+    if img_path and os.path.exists(img_path):
+        try:
+            img = cv2.imdecode(np.fromfile(img_path, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if img is not None:
+                h, w = img.shape[:2]
+                # 采样四角边缘像素判断是否纯白/浅灰底棚拍
+                border_pixels = np.concatenate([
+                    img[0:max(1, h // 15), :, :].reshape(-1, 3),
+                    img[h - max(1, h // 15):h, :, :].reshape(-1, 3)
+                ], axis=0)
+                white_ratio = float(np.mean(np.all(border_pixels > 235, axis=1)))
+                if char_cnt < 15:
+                    if white_ratio > 0.35:
+                        formats.append("标准商品主体棚拍")
+                    else:
+                        formats.append("极简家居场景沉浸")
+                elif not formats:
+                    formats.append("标准商品主体棚拍" if white_ratio > 0.25 else "极简家居场景沉浸")
+        except Exception:
+            pass
+
+    if not formats:
+        formats.append("标准商品主体棚拍")
+    return formats[:3]
+
+
+def build_price_analysis(main_price, main_price_raw, skus):
+    valid_prices = sorted([float(s["price"]) for s in (skus or []) if s.get("price") and float(s["price"]) > 0])
+    sku_min = valid_prices[0] if valid_prices else None
+    sku_max = valid_prices[-1] if valid_prices else None
+    sku_med = valid_prices[len(valid_prices) // 2] if valid_prices else None
+
+    if main_price is None or sku_min is None:
+        return {
+            "main_image_price": main_price,
+            "main_image_price_raw": main_price_raw,
+            "sku_min_price": sku_min,
+            "sku_median_price": sku_med,
+            "sku_max_price": sku_max,
+            "closest_target": "无标价" if main_price is None else "无SKU对照",
+            "price_diff": None,
+            "attraction_ratio": None,
+            "attraction_level": "无主图标价" if main_price is None else "仅主图标价"
+        }
+
+    # 寻找最接近的 SKU 对标价（最低 / 中位 / 最高）
+    targets = [("1.8m最低价", sku_min)]
+    if sku_med is not None:
+        targets.append(("1.8m中位价", sku_med))
+    if sku_max is not None:
+        targets.append(("1.8m最高价", sku_max))
+    closest_name, closest_val = min(targets, key=lambda kv: abs(main_price - kv[1]))
+
+    diff_vs_min = round(main_price - sku_min, 2)
+    ratio = round((main_price / sku_min) * 100, 1)
+
+    if ratio < 85.0:
+        level = "🔥 深度补贴/小尺寸引流 (主图价低于1.8m最低价15%+)"
+    elif ratio <= 105.0:
+        level = "🎯 精准对标引流 (紧贴1.8m SKU最低门槛价)"
+    elif sku_med and abs(main_price - sku_med) <= abs(main_price - sku_max):
+        level = "✨ 中位走量锚定 (主图主推1.8m中配爆款)"
+    else:
+        level = "💎 高配品质锚定 (主图主推高配旗舰款)"
+
+    return {
+        "main_image_price": main_price,
+        "main_image_price_raw": main_price_raw,
+        "sku_min_price": sku_min,
+        "sku_median_price": sku_med,
+        "sku_max_price": sku_max,
+        "closest_target": closest_name,
+        "price_diff": diff_vs_min,
+        "attraction_ratio": ratio,
+        "attraction_level": level
+    }
+
+
+def main():
+    t0 = time.time()
+    print("=" * 72)
+    print("🚀 [1/3] 并发下载 2026-12-07 最新 TOP 300 官方高清主图...")
+    print("=" * 72)
+
+    with open(CATALOG_FILE, "r", encoding="utf-8") as f:
+        catalog = json.load(f).get("products", [])
+    with open(SKU_FILE, "r", encoding="utf-8") as f:
+        sku_by_item = {str(p["itemId"]): p for p in json.load(f).get("products", [])}
+
+    tasks = [(p["rank"], str(p["itemId"]), p.get("main_img_url", "")) for p in catalog]
+    img_paths = {}
+    ok_cnt = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+        futs = [pool.submit(download_one_image, t) for t in tasks]
+        for idx, fut in enumerate(concurrent.futures.as_completed(futs), 1):
+            iid, path, ok, status = fut.result()
+            if ok:
+                img_paths[iid] = path
+                ok_cnt += 1
+            else:
+                print(f"  ⚠️ 图片下载失败 itemId={iid}: {status}")
+            if idx % 100 == 0 or idx == len(tasks):
+                print(f"  下载进度: [{idx}/{len(tasks)}] 成功: {ok_cnt}")
+
+    print(f"✅ 主图下载完成 ({ok_cnt}/{len(tasks)} 张)，耗时 {time.time() - t0:.1f}s")
+
+    print("\n" + "=" * 72)
+    print("🚀 [2/3] 初始化 RapidOCR 引擎并逐张解析 300 张最新主图内容...")
+    print("=" * 72)
+    ocr_engine = RapidOCR()
+
+    results_by_item = {}
+    csv_rows = []
+    priced_cnt = 0
+    has_text_cnt = 0
+    t_ocr = time.time()
+
+    for idx, p in enumerate(catalog, 1):
+        rank = p["rank"]
+        iid = str(p["itemId"])
+        shop = p.get("shop", "")
+        title = p.get("title", "")
+        img_path = img_paths.get(iid, "")
+        sku_prod = sku_by_item.get(iid, {})
+        skus = sku_prod.get("skus", [])
+        valid_prices = [float(s["price"]) for s in skus if s.get("price") and float(s["price"]) > 0]
+        sku_min = min(valid_prices) if valid_prices else None
+        sku_max = max(valid_prices) if valid_prices else None
+
+        ocr_items = []
+        ocr_lines = []
+        if img_path and os.path.exists(img_path):
+            try:
+                img = cv2.imdecode(np.fromfile(img_path, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if img is not None:
+                    res, _ = ocr_engine(img)
+                    if res:
+                        for box, txt, score in res:
+                            if txt and txt.strip() and float(score) >= 0.55:
+                                ocr_items.append((box, txt.strip(), float(score)))
+                                ocr_lines.append(txt.strip())
+            except Exception as e:
+                print(f"  ⚠️ OCR 异常 #{rank} ({iid}): {e}")
+
+        ocr_raw = " ".join(ocr_lines)
+        if ocr_raw.strip():
+            has_text_cnt += 1
+
+        selling_points = extract_tags(ocr_raw, SELLING_POINT_RULES)
+        marketing_text = extract_tags(ocr_raw, MARKETING_RULES)
+        main_price, main_price_raw = extract_main_image_price(ocr_items, sku_min, sku_max)
+        if main_price is not None:
+            priced_cnt += 1
+        price_analysis = build_price_analysis(main_price, main_price_raw, skus)
+        visual_format = analyze_visual_format(img_path, ocr_lines, selling_points, marketing_text)
+
+        rec = {
+            "rank": rank,
+            "itemId": iid,
+            "shop": shop,
+            "title": title,
+            "main_img_url": p.get("main_img_url", ""),
+            "has_image": bool(img_path),
+            "ocr_real": True,
+            "ocr_raw": ocr_raw,
+            "ocr_lines": ocr_lines,
+            "selling_points": selling_points,
+            "marketing_text": marketing_text,
+            "visual_format": visual_format,
+            "price_analysis": price_analysis,
+            "analyzed_at": time.strftime("%Y-%m-%d %H:%M:%S")
+        }
+        results_by_item[iid] = rec
+
+        csv_rows.append({
+            "排名": f"No.{rank}",
+            "商品ID": iid,
+            "店铺名称": shop,
+            "商品标题": title,
+            "主图真实标价(元)": main_price if main_price is not None else "",
+            "主图标价原文": main_price_raw,
+            "1.8m SKU最低价(元)": price_analysis.get("sku_min_price") or "",
+            "1.8m SKU中位价(元)": price_analysis.get("sku_median_price") or "",
+            "主图vs1.8m最低价差(元)": price_analysis.get("price_diff") if price_analysis.get("price_diff") is not None else "",
+            "低价引流度(%)": f"{price_analysis['attraction_ratio']}%" if price_analysis.get("attraction_ratio") is not None else "",
+            "引流定位": price_analysis.get("attraction_level", ""),
+            "主图核心卖点": " / ".join(selling_points),
+            "主图营销促销点": " / ".join(marketing_text),
+            "视觉呈现形式": " / ".join(visual_format),
+            "主图OCR完整文字": ocr_raw,
+            "主图高清链接": p.get("main_img_url", "")
+        })
+
+        if idx % 30 == 0 or idx == len(catalog):
+            print(f"  OCR 进度: [{idx}/{len(catalog)}] | 含文字图: {has_text_cnt} | 识别到主图标价: {priced_cnt} | 已耗时: {time.time() - t_ocr:.1f}s")
+
+    print("\n" + "=" * 72)
+    print("🚀 [3/3] 导出 2026-12-07 全量 300 款主图真实 OCR 解析结果...")
+    print("=" * 72)
+    with open(OUT_JSON, "w", encoding="utf-8") as f:
+        json.dump({
+            "meta": {
+                "title": "2026-12-07 天猫市场 TOP300 床垫最新主图 RapidOCR 全量真实解析库",
+                "total_products": len(results_by_item),
+                "images_downloaded": ok_cnt,
+                "images_with_ocr_text": has_text_cnt,
+                "images_with_price_tag": priced_cnt,
+                "updated_at": time.strftime("%Y-%m-%d %H:%M:%S")
+            },
+            "items": results_by_item
+        }, f, ensure_ascii=False, indent=2)
+
+    if csv_rows:
+        with open(OUT_CSV, "w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=list(csv_rows[0].keys()))
+            writer.writeheader()
+            writer.writerows(csv_rows)
+
+    print(f"🎉 全部 300 张最新主图 RapidOCR 真实解析完成！总耗时: {time.time() - t0:.1f}s")
+    print(f"• 下载成功:         {ok_cnt} / {len(catalog)} 张")
+    print(f"• 画面含文字主图:   {has_text_cnt} / {len(catalog)} 张")
+    print(f"• 识别到主图标价:   {priced_cnt} / {len(catalog)} 张")
+    print(f"• JSON 数据库:      {OUT_JSON}")
+    print(f"• Excel CSV 报告:   {OUT_CSV}")
+
+
+if __name__ == "__main__":
+    main()

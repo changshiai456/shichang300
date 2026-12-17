@@ -31,6 +31,7 @@ MKT_CATALOG_FILE = os.path.join(BASE_DIR, "market_top300_products_catalog.json")
 MKT_CATEGORY_FILE = os.path.join(BASE_DIR, "market_300_categories.json")
 COMP_FILE = os.path.join(BASE_DIR, "company_mattress_full_integrated_analysis.json")
 MAIN_IMAGE_FILE = os.path.join(BASE_DIR, "main_images_full_analysis.json")
+MAIN_IMAGE_LATEST_FILE = os.path.join(BASE_DIR, "main_images_full_analysis_20261207.json")
 OLD_SEP20_FILE = os.path.join(BASE_DIR, "claude_deep_analysis", "dataset.json")
 
 OUT_COMBINED_JSON = os.path.join(BASE_DIR, "market_company_combined_analysis.json")
@@ -258,9 +259,27 @@ def main():
         "优群家居正品商城", "梦织葆家居品牌店", "佛山享睡床垫品牌店"
     ])
 
-    # 按 itemId 建立 OCR 与本地图片映射（严格按 itemId，绝不按 rank 错配！）
+    # 按 itemId 建立最新真实主图 RapidOCR 映射（优先使用 2026-12-07 真实主图全量解析库，绝不按 rank 错配！）
     ocr_by_item = {}
-    if os.path.exists(OLD_SEP20_FILE):
+    if os.path.exists(MAIN_IMAGE_LATEST_FILE):
+        try:
+            with open(MAIN_IMAGE_LATEST_FILE, "r", encoding="utf-8") as f:
+                latest_img_db = json.load(f)
+            for iid, v in (latest_img_db.get("items") or {}).items():
+                ocr_by_item[str(iid)] = {
+                    "ocr_real": True,
+                    "ocr_raw": v.get("ocr_raw", ""),
+                    "ocr_lines": v.get("ocr_lines", []),
+                    "selling_points": v.get("selling_points", []),
+                    "marketing_text": v.get("marketing_text", []),
+                    "visual_format": v.get("visual_format", []),
+                    "price_analysis": v.get("price_analysis", {})
+                }
+            print(f"  - 已载入 2026-12-07 最新真实主图 OCR 解析库: {len(ocr_by_item)} 款 ({os.path.basename(MAIN_IMAGE_LATEST_FILE)})")
+        except Exception as e:
+            print(f"  ⚠️ 读取最新主图 OCR 库失败: {e}")
+
+    if not ocr_by_item and os.path.exists(OLD_SEP20_FILE):
         try:
             with open(OLD_SEP20_FILE, "r", encoding="utf-8") as f:
                 od = json.load(f)
@@ -574,6 +593,7 @@ def main():
             "selling_points": img_info.get("selling_points", []),
             "marketing_text": img_info.get("marketing_text", []),
             "visual_format": img_info.get("visual_format", []),
+            "price_analysis": img_info.get("price_analysis", {}),
             "main_img_url": img_url,
             "local_img_path": "",
             "pay_buyers_range": str(cat_p.get("pay_buyers_range", "")).strip(),
@@ -2778,6 +2798,14 @@ def main():
 
         if old_cell_click in content:
             content = content.replace(old_cell_click, new_cell_click, 1)
+
+        # 13.9 修复 Tab 6 initMainImagesTab 中历史遗留的 item.effRank 未定义报错，确保主图全景透视看板 100% 正常渲染
+        content = content.replace(
+            """                        rank: item.effRank || p.rank,
+                        rank_display: (p.is_company ? `自营 #${p.company_rank}` : (item.effRank ? `大盘 #${item.effRank}` : p.display_rank)),""",
+            """                        rank: p.rank,
+                        rank_display: p.display_rank || `No.${p.rank}`,"""
+        )
 
         with open(target_file, "w", encoding="utf-8") as f:
             f.write(content)
