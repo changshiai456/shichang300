@@ -270,7 +270,11 @@ def main():
                     "ocr_real": True,
                     "ocr_raw": v.get("ocr_raw", ""),
                     "ocr_lines": v.get("ocr_lines", []),
+                    "primary_selling_points": v.get("primary_selling_points", []),
+                    "secondary_selling_points": v.get("secondary_selling_points", []),
                     "selling_points": v.get("selling_points", []),
+                    "primary_marketing_text": v.get("primary_marketing_text", []),
+                    "secondary_marketing_text": v.get("secondary_marketing_text", []),
                     "marketing_text": v.get("marketing_text", []),
                     "tag_evidence": v.get("tag_evidence", {}),
                     "visual_format": v.get("visual_format", []),
@@ -591,7 +595,11 @@ def main():
             "skus": skus,
             "ocr_raw": img_info.get("ocr_raw", ""),
             "ocr_lines": img_info.get("ocr_lines", []),
+            "primary_selling_points": img_info.get("primary_selling_points", []),
+            "secondary_selling_points": img_info.get("secondary_selling_points", []),
             "selling_points": img_info.get("selling_points", []),
+            "primary_marketing_text": img_info.get("primary_marketing_text", []),
+            "secondary_marketing_text": img_info.get("secondary_marketing_text", []),
             "marketing_text": img_info.get("marketing_text", []),
             "tag_evidence": img_info.get("tag_evidence", {}),
             "visual_format": img_info.get("visual_format", []),
@@ -614,7 +622,11 @@ def main():
             "local_path": "",
             "ocr_raw": img_info.get("ocr_raw", ""),
             "ocr_lines": img_info.get("ocr_lines", []),
+            "primary_selling_points": img_info.get("primary_selling_points", []),
+            "secondary_selling_points": img_info.get("secondary_selling_points", []),
             "selling_points": img_info.get("selling_points", []),
+            "primary_marketing_text": img_info.get("primary_marketing_text", []),
+            "secondary_marketing_text": img_info.get("secondary_marketing_text", []),
             "marketing_text": img_info.get("marketing_text", []),
             "tag_evidence": img_info.get("tag_evidence", {}),
             "visual_format": img_info.get("visual_format", []),
@@ -3091,6 +3103,17 @@ def main():
             color: #7dd3fc;
             border: 1px solid rgba(56, 189, 248, 0.35);
         }
+        .gal-mini-sp-primary {
+            background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(2, 132, 199, 0.28));
+            color: #fde68a;
+            border: 1px solid rgba(251, 191, 36, 0.65);
+            font-weight: 700;
+        }
+        .gal-mini-sp-secondary {
+            background: rgba(51, 65, 85, 0.45);
+            color: #94a3b8;
+            border: 1px dashed rgba(148, 163, 184, 0.38);
+        }
         .gal-mini-mkt {
             background: rgba(244, 114, 182, 0.14);
             color: #f9a8d4;
@@ -3219,27 +3242,33 @@ def main():
                 1
             )
 
-        # 14.2 插入 Tab 7 画廊 DOM 容器与高清灯箱弹窗（紧跟在 #tab-main-images 结束标签之后）
-        gallery_html = """
-    <!-- TAB 7: 主图视觉画廊 (卖点 / 促销点 / 视觉形式 / 标价 多维筛选 + 高清灯箱) -->
+        # 14.2 插入或更新 Tab 7 画廊 DOM 容器与高清灯箱弹窗（紧跟在 #tab-main-images 结束标签之后）
+        gallery_html = """<!-- === GALLERY_HTML_START === -->
+    <!-- TAB 7: 主图视觉画廊 (第一卖点 / 辅助卖点 / 促销点 / 视觉形式 / 标价 多维筛选 + 高清灯箱) -->
     <div id="tab-image-gallery" class="tab-content">
         <div class="gallery-panel">
             <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
                 <div>
-                    <h2 style="margin: 0; font-size: 16px; color: #fff; display: flex; align-items: center; gap: 8px;">
+                    <h2 style="margin: 0; font-size: 16px; color: #fff; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                         <span>🖼️</span>
                         <span>300 款床垫官方高清主图视觉画廊</span>
                         <span id="gal-hit-badge" style="font-size: 12px; background: rgba(56, 189, 248, 0.18); border: 1px solid #38bdf8; color: #7dd3fc; padding: 2px 10px; border-radius: 999px;">命中 300 / 300 张</span>
                     </h2>
                     <p style="margin: 4px 0 0 0; font-size: 12px; color: #94a3b8;">
-                        基于 2026-12-07 全部 300 张最新主图 RapidOCR 真实画面解析，支持按<b>核心卖点</b>与<b>营销促销点</b>自由多选组合筛选，点击任意主图可打开高清灯箱查看 OCR 原文与 1.8m SKU 明细。
+                        基于 RapidOCR <b>单字字号比例 + 中上主视觉位置</b>自动区分 <b style="color:#fde68a;">★第一核心卖点（大字/中上主区）</b> 与 <b style="color:#94a3b8;">·辅助卖点（小字/角标/底部）</b>；默认按<b>第一核心卖点</b>筛选，悬停任意标签可核验主图原文与字号。
                     </p>
                 </div>
                 <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <div class="tab1-agg-switcher" style="border-color: rgba(251, 191, 36, 0.55);" title="按主图字号大小与中上视觉位置区分第一卖点与辅助卖点">
+                        <span class="agg-label" style="color:#fde68a;">卖点层级:</span>
+                        <button type="button" class="agg-pill-btn active" id="gal-tier-primary" onclick="setGallerySpTier('primary')" title="默认：仅匹配主图大字主标题及中上黄金主视觉区出现的核心卖点">★ 第一卖点</button>
+                        <button type="button" class="agg-pill-btn" id="gal-tier-secondary" onclick="setGallerySpTier('secondary')" title="仅匹配小字、侧边角标、底部细则区的辅助卖点">· 辅助卖点</button>
+                        <button type="button" class="agg-pill-btn" id="gal-tier-all" onclick="setGallerySpTier('all')" title="同时包含第一卖点与辅助卖点">🌐 全部卖点</button>
+                    </div>
                     <div class="tab1-agg-switcher" title="多选多个卖点或促销点时的匹配规则">
-                        <span class="agg-label">多选规则:</span>
-                        <button type="button" class="agg-pill-btn active" id="gal-mode-and" onclick="setGalleryMatchMode('AND')">交集 (同时满足)</button>
-                        <button type="button" class="agg-pill-btn" id="gal-mode-or" onclick="setGalleryMatchMode('OR')">并集 (任一满足)</button>
+                        <span class="agg-label">多选:</span>
+                        <button type="button" class="agg-pill-btn active" id="gal-mode-and" onclick="setGalleryMatchMode('AND')">交集</button>
+                        <button type="button" class="agg-pill-btn" id="gal-mode-or" onclick="setGalleryMatchMode('OR')">并集</button>
                     </div>
                     <button type="button" class="btn-export" onclick="resetGalleryFilters()" style="background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.45); color: #fca5a5;">
                         ↺ 清空筛选
@@ -3249,7 +3278,7 @@ def main():
 
             <!-- 核心卖点筛选区 -->
             <div class="gallery-filter-row">
-                <div class="gallery-filter-label" style="color: #7dd3fc;">🎯 核心卖点 (多选):</div>
+                <div class="gallery-filter-label" id="gal-sp-row-label" style="color: #fde68a;">★ 第一卖点 (多选):</div>
                 <div class="gallery-tag-pills" id="gal-sp-pills"></div>
             </div>
 
@@ -3319,9 +3348,21 @@ def main():
             <div class="gal-lb-right" id="gal-lb-info"></div>
         </div>
     </div>
-        """
+    <!-- === GALLERY_HTML_END === -->"""
 
-        if 'id="tab-image-gallery"' not in content:
+        if "<!-- === GALLERY_HTML_START === -->" in content:
+            content = re.sub(
+                r'<!-- === GALLERY_HTML_START === -->.*?<!-- === GALLERY_HTML_END === -->',
+                lambda m: gallery_html,
+                content, count=1, flags=re.DOTALL
+            )
+        elif 'id="tab-image-gallery"' in content:
+            content = re.sub(
+                r'<!-- TAB 7: 主图视觉画廊.*?<div class="gal-lb-right" id="gal-lb-info"></div>\s*</div>\s*</div>',
+                lambda m: gallery_html,
+                content, count=1, flags=re.DOTALL
+            )
+        else:
             content = content.replace(
                 """            <div id="tab6-cards-container" class="product-cards-container" style="max-height: 650px; overflow-y: auto; padding: 10px 4px;">
                 <!-- JS 动态渲染 -->
@@ -3332,7 +3373,26 @@ def main():
                 <!-- JS 动态渲染 -->
             </div>
         </div>
-    </div>""" + gallery_html,
+    </div>\n""" + gallery_html,
+                1
+            )
+
+        # 确保新增 CSS 类（gal-mini-sp-primary / secondary）同步注入已存在的 HTML
+        if ".gal-mini-sp-primary" not in content:
+            content = content.replace(
+                ".gal-mini-mkt {",
+                """.gal-mini-sp-primary {
+            background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(2, 132, 199, 0.28));
+            color: #fde68a;
+            border: 1px solid rgba(251, 191, 36, 0.65);
+            font-weight: 700;
+        }
+        .gal-mini-sp-secondary {
+            background: rgba(51, 65, 85, 0.45);
+            color: #94a3b8;
+            border: 1px dashed rgba(148, 163, 184, 0.38);
+        }
+        .gal-mini-mkt {""",
                 1
             )
 
@@ -3361,12 +3421,13 @@ def main():
                 1
             )
 
-        # 14.4 注入主图画廊核心 JS 引擎与灯箱键盘交互
-        gallery_js = """
+        # 14.4 注入或更新主图画廊核心 JS 引擎（默认按第一核心卖点筛选 + 动态字号证据提示）
+        gallery_js = """/* === GALLERY_JS_START === */
         // =========================================================================
-        // 🖼️ TAB 7: 300 款官方高清主图视觉画廊引擎（卖点 / 促销点 / 视觉 / 标价多维筛选 + 灯箱）
+        // 🖼️ TAB 7: 300 款官方高清主图视觉画廊引擎（第一卖点 vs 辅助卖点分级筛选 + 灯箱）
         // =========================================================================
         const GALLERY_STATE = {
+            spTierMode: 'primary', // 默认 'primary' (仅第一卖点) | 'secondary' (仅辅助卖点) | 'all' (全部卖点)
             selectedSp: new Set(),
             selectedMkt: new Set(),
             selectedVis: new Set(),
@@ -3379,30 +3440,95 @@ def main():
 
         function getGalleryImgInfo(p) {
             const mid = (typeof MAIN_IMAGE_DATA !== 'undefined' && MAIN_IMAGE_DATA[p.rank]) || {};
+            const allSp = p.selling_points || mid.selling_points || [];
+            const priSp = p.primary_selling_points || mid.primary_selling_points || [];
+            const secSp = p.secondary_selling_points || mid.secondary_selling_points || [];
             return {
                 ocr_raw: p.ocr_raw || mid.ocr_raw || '',
                 ocr_lines: p.ocr_lines || mid.ocr_lines || [],
-                selling_points: p.selling_points || mid.selling_points || [],
+                primary_selling_points: priSp,
+                secondary_selling_points: secSp,
+                selling_points: allSp,
+                primary_marketing_text: p.primary_marketing_text || mid.primary_marketing_text || [],
+                secondary_marketing_text: p.secondary_marketing_text || mid.secondary_marketing_text || [],
                 marketing_text: p.marketing_text || mid.marketing_text || [],
+                tag_evidence: p.tag_evidence || mid.tag_evidence || {},
                 visual_format: p.visual_format || mid.visual_format || [],
                 price_analysis: p.price_analysis || mid.price_analysis || {}
             };
         }
 
-        function initImageGalleryTab() {
+        function getSpListForTier(info, tierMode) {
+            const mode = tierMode || GALLERY_STATE.spTierMode || 'primary';
+            if (mode === 'primary') return info.primary_selling_points || [];
+            if (mode === 'secondary') return info.secondary_selling_points || [];
+            return info.selling_points || [];
+        }
+
+        function formatTagEvidenceTip(tagName, evMap) {
+            const ev = evMap && evMap[tagName];
+            if (!ev) return `点击筛选: ${tagName}`;
+            if (typeof ev === 'string') return `主图原文命中:「${ev}」· 点击筛选`;
+            const tierTxt = ev.tier === 'primary' ? '★第一卖点(大字/主区)' : '·辅助卖点(小字/角标)';
+            const geom = (ev.char_pct ? `字号${ev.char_pct}%` : '') + (ev.pos_y !== undefined ? `, 上${ev.pos_y}%` : '');
+            return `${tierTxt}${geom ? ' [' + geom + ']' : ''} · 原文命中:「${ev.text || ''}」· 点击筛选`;
+        }
+
+        function renderGallerySpPills() {
             const spCounts = {};
+            (DB.products || []).forEach(p => {
+                const info = getGalleryImgInfo(p);
+                getSpListForTier(info, GALLERY_STATE.spTierMode).forEach(t => {
+                    spCounts[t] = (spCounts[t] || 0) + 1;
+                });
+            });
+            const el = document.getElementById('gal-sp-pills');
+            if (!el) return;
+            const sorted = Object.entries(spCounts).sort((a, b) => b[1] - a[1]);
+            el.innerHTML = sorted.map(([name, cnt]) => `
+                <button type="button" class="gal-pill sp-pill ${GALLERY_STATE.selectedSp.has(name) ? 'active' : ''}" data-tag="${escapeHtml(name)}" onclick="toggleGallerySpTag('${escapeJs(name)}')">
+                    ${GALLERY_STATE.spTierMode === 'primary' ? '★ ' : ''}${escapeHtml(name)} <span style="opacity: 0.78;">(${cnt})</span>
+                </button>
+            `).join('');
+
+            const lbl = document.getElementById('gal-sp-row-label');
+            if (lbl) {
+                if (GALLERY_STATE.spTierMode === 'primary') {
+                    lbl.style.color = '#fde68a';
+                    lbl.innerText = '★ 第一卖点 (多选):';
+                } else if (GALLERY_STATE.spTierMode === 'secondary') {
+                    lbl.style.color = '#94a3b8';
+                    lbl.innerText = '· 辅助卖点 (多选):';
+                } else {
+                    lbl.style.color = '#7dd3fc';
+                    lbl.innerText = '🌐 全部卖点 (多选):';
+                }
+            }
+        }
+
+        function setGallerySpTier(tier) {
+            GALLERY_STATE.spTierMode = tier || 'primary';
+            document.getElementById('gal-tier-primary')?.classList.toggle('active', GALLERY_STATE.spTierMode === 'primary');
+            document.getElementById('gal-tier-secondary')?.classList.toggle('active', GALLERY_STATE.spTierMode === 'secondary');
+            document.getElementById('gal-tier-all')?.classList.toggle('active', GALLERY_STATE.spTierMode === 'all');
+            renderGallerySpPills();
+            renderImageGallery(true);
+        }
+
+        function initImageGalleryTab() {
             const mktCounts = {};
             const visCounts = {};
             const catCounts = {};
 
             (DB.products || []).forEach(p => {
                 const info = getGalleryImgInfo(p);
-                info.selling_points.forEach(t => { spCounts[t] = (spCounts[t] || 0) + 1; });
                 info.marketing_text.forEach(t => { mktCounts[t] = (mktCounts[t] || 0) + 1; });
                 info.visual_format.forEach(t => { visCounts[t] = (visCounts[t] || 0) + 1; });
                 const cn = p.leaf_category_name || '未分类';
                 catCounts[cn] = (catCounts[cn] || 0) + 1;
             });
+
+            renderGallerySpPills();
 
             const renderPills = (containerId, countsObj, typeClass, toggleFnName) => {
                 const el = document.getElementById(containerId);
@@ -3415,7 +3541,6 @@ def main():
                 `).join('');
             };
 
-            renderPills('gal-sp-pills', spCounts, 'sp-pill', 'toggleGallerySpTag');
             renderPills('gal-mkt-pills', mktCounts, 'mkt-pill', 'toggleGalleryMktTag');
             renderPills('gal-vis-pills', visCounts, 'vis-pill', 'toggleGalleryVisTag');
 
@@ -3493,10 +3618,14 @@ def main():
         }
 
         function resetGalleryFilters() {
+            GALLERY_STATE.spTierMode = 'primary';
             GALLERY_STATE.selectedSp.clear();
             GALLERY_STATE.selectedMkt.clear();
             GALLERY_STATE.selectedVis.clear();
             GALLERY_STATE.matchMode = 'AND';
+            document.getElementById('gal-tier-primary')?.classList.add('active');
+            document.getElementById('gal-tier-secondary')?.classList.remove('active');
+            document.getElementById('gal-tier-all')?.classList.remove('active');
             document.getElementById('gal-mode-and')?.classList.add('active');
             document.getElementById('gal-mode-or')?.classList.remove('active');
             const sInput = document.getElementById('gal-search-input');
@@ -3509,6 +3638,7 @@ def main():
             if (srcSel) srcSel.value = 'all';
             const sortSel = document.getElementById('gal-sort-select');
             if (sortSel) sortSel.value = 'rank_asc';
+            renderGallerySpPills();
             syncGalleryPillUI();
             renderImageGallery(true);
         }
@@ -3550,8 +3680,9 @@ def main():
                 if (priceFilter === 'deep_attract' && (!hasMainP || !(pa.attraction_ratio > 0 && pa.attraction_ratio < 85))) return false;
 
                 if (allSelectedTags.length > 0) {
+                    const activeSpList = getSpListForTier(info, GALLERY_STATE.spTierMode);
                     const checkTag = ({ group, tag }) => {
-                        if (group === 'sp') return info.selling_points.includes(tag);
+                        if (group === 'sp') return activeSpList.includes(tag);
                         if (group === 'mkt') return info.marketing_text.includes(tag);
                         return info.visual_format.includes(tag);
                     };
@@ -3569,20 +3700,16 @@ def main():
                 return true;
             });
 
-            // 排序
             list.sort((a, b) => {
                 const paA = a.info.price_analysis || {}, paB = b.info.price_analysis || {};
                 if (sortMode === 'main_price_asc') {
-                    const vA = paA.main_image_price ?? 9999999, vB = paB.main_image_price ?? 9999999;
-                    return vA - vB;
+                    return (paA.main_image_price ?? 9999999) - (paB.main_image_price ?? 9999999);
                 } else if (sortMode === 'main_price_desc') {
-                    const vA = paA.main_image_price ?? -1, vB = paB.main_image_price ?? -1;
-                    return vB - vA;
+                    return (paB.main_image_price ?? -1) - (paA.main_image_price ?? -1);
                 } else if (sortMode === 'sku_min_asc') {
                     return (a.p.min_price || 9999999) - (b.p.min_price || 9999999);
                 } else if (sortMode === 'attract_asc') {
-                    const vA = paA.attraction_ratio ?? 99999, vB = paB.attraction_ratio ?? 99999;
-                    return vA - vB;
+                    return (paA.attraction_ratio ?? 99999) - (paB.attraction_ratio ?? 99999);
                 }
                 return (a.p.rank || 999) - (b.p.rank || 999);
             });
@@ -3592,7 +3719,8 @@ def main():
             const badgeEl = document.getElementById('gal-hit-badge');
             if (badgeEl) {
                 const pct = ((list.length / totalAll) * 100).toFixed(1);
-                badgeEl.innerText = `命中 ${list.length} / ${totalAll} 张主图 (${pct}%)`;
+                const tierTxt = GALLERY_STATE.spTierMode === 'primary' ? '★第一卖点模式' : (GALLERY_STATE.spTierMode === 'secondary' ? '·辅助卖点模式' : '全部卖点模式');
+                badgeEl.innerText = `${tierTxt} · 命中 ${list.length} / ${totalAll} 张 (${pct}%)`;
             }
 
             const grid = document.getElementById('gal-grid-container');
@@ -3600,7 +3728,7 @@ def main():
             if (!grid) return;
 
             if (list.length === 0) {
-                grid.innerHTML = `<div style="grid-column: 1 / -1; text-align: center; padding: 60px 20px; color: #94a3b8; background: rgba(15,23,42,0.7); border: 1px dashed #334155; border-radius: 10px;">🖼️ 没有找到同时符合当前卖点/促销点筛选条件的主图，请尝试切换【并集】或点击【清空筛选】。</div>`;
+                grid.innerHTML = `<div style="grid-column: 1 / -1; text-align: center; padding: 60px 20px; color: #94a3b8; background: rgba(15,23,42,0.7); border: 1px dashed #334155; border-radius: 10px;">🖼️ 当前层级下没有找到符合条件的主图，可尝试切换为【🌐 全部卖点】或【并集】，或点击【清空筛选】。</div>`;
                 if (moreWrap) moreWrap.innerHTML = '';
                 return;
             }
@@ -3608,6 +3736,7 @@ def main():
             const displayed = list.slice(0, GALLERY_STATE.limit);
             grid.innerHTML = displayed.map(({ p, info }, idx) => {
                 const pa = info.price_analysis || {};
+                const evMap = info.tag_evidence || {};
                 const hasMainP = (pa.main_image_price !== null && pa.main_image_price !== undefined);
                 const mainPriceBadge = hasMainP
                     ? `<div class="gal-overlay-bl" title="${escapeHtml(pa.main_image_price_raw || '')}">主图 ¥${pa.main_image_price}${pa.attraction_ratio ? ' · ' + pa.attraction_ratio + '%' : ''}</div>`
@@ -3615,16 +3744,21 @@ def main():
                 const skuMinBadge = p.min_price
                     ? `<div class="gal-overlay-br" title="1.8m SKU最低到手价">1.8m ¥${p.min_price}起</div>`
                     : '';
-                const spTagsHtml = info.selling_points.slice(0, 3).map(t =>
-                    `<span class="gal-mini-tag gal-mini-sp" onclick="toggleGallerySpTag('${escapeJs(t)}')" title="点击筛选卖点: ${escapeHtml(t)}">🎯${escapeHtml(t)}</span>`
+
+                // 第一核心卖点（金青高亮 ★）与 辅助卖点（柔和灰蓝 ·）清晰分层
+                const priTagsHtml = (info.primary_selling_points || []).slice(0, 3).map(t =>
+                    `<span class="gal-mini-tag gal-mini-sp-primary" onclick="toggleGallerySpTag('${escapeJs(t)}')" title="${escapeHtml(formatTagEvidenceTip(t, evMap))}">★${escapeHtml(t)}</span>`
                 ).join('');
-                const mktTagsHtml = info.marketing_text.slice(0, 3).map(t =>
-                    `<span class="gal-mini-tag gal-mini-mkt" onclick="toggleGalleryMktTag('${escapeJs(t)}')" title="点击筛选促销点: ${escapeHtml(t)}">🎁${escapeHtml(t)}</span>`
+                const secTagsHtml = (info.secondary_selling_points || []).slice(0, 2).map(t =>
+                    `<span class="gal-mini-tag gal-mini-sp-secondary" onclick="toggleGallerySpTag('${escapeJs(t)}')" title="${escapeHtml(formatTagEvidenceTip(t, evMap))}">·${escapeHtml(t)}</span>`
+                ).join('');
+                const mktTagsHtml = (info.marketing_text || []).slice(0, 3).map(t =>
+                    `<span class="gal-mini-tag gal-mini-mkt" onclick="toggleGalleryMktTag('${escapeJs(t)}')" title="${escapeHtml(formatTagEvidenceTip(t, evMap))}">🎁${escapeHtml(t)}</span>`
                 ).join('');
 
                 return `
                     <div class="gal-card">
-                        <div class="gal-img-wrap" onclick="openGalleryLightbox(${idx})" title="点击放大查看高清主图、OCR完整文案与1.8m SKU明细">
+                        <div class="gal-img-wrap" onclick="openGalleryLightbox(${idx})" title="点击放大查看高清主图、第一/辅助卖点原文与1.8m SKU明细">
                             <img src="${p.main_img_url || ''}" loading="lazy" alt="${escapeHtml(p.title)}" onerror="this.src='https://img.alicdn.com/bao/uploaded/i2/item_pic.jpg'">
                             <div class="gal-overlay-tl">
                                 <span class="gal-rank-chip ${p.rank <= 3 ? 'top3' : ''}">No.${p.rank}</span>
@@ -3641,7 +3775,8 @@ def main():
                             </div>
                             <div class="gal-title" title="${escapeHtml(p.title)}">${escapeHtml(p.title)}</div>
                             <div class="gal-tags-wrap">
-                                ${spTagsHtml}
+                                ${priTagsHtml}
+                                ${secTagsHtml}
                                 ${mktTagsHtml}
                             </div>
                             <div class="gal-footer">
@@ -3676,6 +3811,7 @@ def main():
             GALLERY_STATE.lightboxIdx = idx;
             const { p, info } = list[idx];
             const pa = info.price_analysis || {};
+            const evMap = info.tag_evidence || {};
 
             const mask = document.getElementById('gal-lightbox-mask');
             const img = document.getElementById('gal-lb-img');
@@ -3693,6 +3829,9 @@ def main():
                     <span style="white-space:nowrap; font-family:ui-monospace, monospace; color:#34d399; font-weight:700;">¥${s.price ?? '-'}</span>
                 </div>
             `).join('');
+
+            const priSp = info.primary_selling_points || [];
+            const secSp = info.secondary_selling_points || [];
 
             infoBox.innerHTML = `
                 <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
@@ -3731,16 +3870,23 @@ def main():
                 </div>
 
                 <div>
-                    <div style="font-size:12px; font-weight:700; color:#7dd3fc; margin-bottom:5px;">🎯 主图核心卖点 (${info.selling_points.length})</div>
+                    <div style="font-size:12px; font-weight:700; color:#fde68a; margin-bottom:5px;">★ 第一核心卖点 · 主图大字/中上主视觉区 (${priSp.length})</div>
                     <div class="gal-tags-wrap">
-                        ${info.selling_points.length ? info.selling_points.map(t => `<span class="gal-mini-tag gal-mini-sp">🎯 ${escapeHtml(t)}</span>`).join('') : '<span style="font-size:11.5px; color:#64748b;">未识别到明显材质卖点词</span>'}
+                        ${priSp.length ? priSp.map(t => `<span class="gal-mini-tag gal-mini-sp-primary" title="${escapeHtml(formatTagEvidenceTip(t, evMap))}">★ ${escapeHtml(t)}</span>`).join('') : '<span style="font-size:11.5px; color:#64748b;">主图大字主视觉区未标明具体材质/功能卖点</span>'}
+                    </div>
+                </div>
+
+                <div>
+                    <div style="font-size:12px; font-weight:700; color:#94a3b8; margin-bottom:5px;">· 辅助卖点 · 小字/侧边角标/底部说明 (${secSp.length})</div>
+                    <div class="gal-tags-wrap">
+                        ${secSp.length ? secSp.map(t => `<span class="gal-mini-tag gal-mini-sp-secondary" title="${escapeHtml(formatTagEvidenceTip(t, evMap))}">· ${escapeHtml(t)}</span>`).join('') : '<span style="font-size:11.5px; color:#64748b;">无额外辅助卖点</span>'}
                     </div>
                 </div>
 
                 <div>
                     <div style="font-size:12px; font-weight:700; color:#f9a8d4; margin-bottom:5px;">🎁 主图营销促销点 (${info.marketing_text.length})</div>
                     <div class="gal-tags-wrap">
-                        ${info.marketing_text.length ? info.marketing_text.map(t => `<span class="gal-mini-tag gal-mini-mkt">🎁 ${escapeHtml(t)}</span>`).join('') : '<span style="font-size:11.5px; color:#64748b;">无明显促销文案</span>'}
+                        ${info.marketing_text.length ? info.marketing_text.map(t => `<span class="gal-mini-tag gal-mini-mkt" title="${escapeHtml(formatTagEvidenceTip(t, evMap))}">🎁 ${escapeHtml(t)}</span>`).join('') : '<span style="font-size:11.5px; color:#64748b;">无明显促销文案</span>'}
                     </div>
                 </div>
 
@@ -3751,7 +3897,7 @@ def main():
 
                 <div>
                     <div style="font-size:12px; font-weight:700; color:#34d399; margin-bottom:4px;">📋 该商品 1.8m SKU 速览 (前 ${Math.min(8, (p.skus || []).length)} / ${(p.skus || []).length} 个)</div>
-                    <div style="max-height: 150px; overflow-y: auto;">${skuPreviewRows}</div>
+                    <div style="max-height: 140px; overflow-y: auto;">${skuPreviewRows}</div>
                 </div>
             `;
 
@@ -3768,36 +3914,25 @@ def main():
             const nextIdx = (GALLERY_STATE.lightboxIdx + delta + list.length) % list.length;
             openGalleryLightbox(nextIdx);
         }
-        """
+        /* === GALLERY_JS_END === */"""
 
-        if "function initImageGalleryTab()" not in content:
+        if "/* === GALLERY_JS_START === */" in content:
+            content = re.sub(
+                r'/\* === GALLERY_JS_START === \*/.*?/\* === GALLERY_JS_END === \*/',
+                lambda m: gallery_js,
+                content, count=1, flags=re.DOTALL
+            )
+        elif "function initImageGalleryTab()" in content:
+            content = re.sub(
+                r'// =========================================================================\s*// 🖼️ TAB 7: 300 款官方高清主图视觉画廊引擎.*?function stepGalleryLightbox\(delta\) \{.*?\}\s*\n\s*function initMainImagesTab\(\) \{',
+                lambda m: gallery_js + "\n        function initMainImagesTab() {",
+                content, count=1, flags=re.DOTALL
+            )
+        else:
             content = content.replace(
                 "function initMainImagesTab() {",
                 gallery_js + "\n        function initMainImagesTab() {",
                 1
-            )
-        else:
-            # 若已存在画廊脚本，更新悬停原文命中证据支持
-            content = content.replace(
-                "marketing_text: p.marketing_text || mid.marketing_text || [],\n                visual_format: p.visual_format || mid.visual_format || [],",
-                "marketing_text: p.marketing_text || mid.marketing_text || [],\n                tag_evidence: p.tag_evidence || mid.tag_evidence || {},\n                visual_format: p.visual_format || mid.visual_format || [],"
-            )
-            content = content.replace(
-                """                const spTagsHtml = info.selling_points.slice(0, 3).map(t =>
-                    `<span class="gal-mini-tag gal-mini-sp" onclick="toggleGallerySpTag('${escapeJs(t)}')" title="点击筛选卖点: ${escapeHtml(t)}">🎯${escapeHtml(t)}</span>`
-                ).join('');
-                const mktTagsHtml = info.marketing_text.slice(0, 3).map(t =>
-                    `<span class="gal-mini-tag gal-mini-mkt" onclick="toggleGalleryMktTag('${escapeJs(t)}')" title="点击筛选促销点: ${escapeHtml(t)}">🎁${escapeHtml(t)}</span>`
-                ).join('');""",
-                """                const evMap = info.tag_evidence || {};
-                const spTagsHtml = info.selling_points.slice(0, 4).map(t => {
-                    const ev = evMap[t] ? `主图原文命中:「${evMap[t]}」· 点击筛选` : `点击筛选卖点: ${t}`;
-                    return `<span class="gal-mini-tag gal-mini-sp" onclick="toggleGallerySpTag('${escapeJs(t)}')" title="${escapeHtml(ev)}">🎯${escapeHtml(t)}</span>`;
-                }).join('');
-                const mktTagsHtml = info.marketing_text.slice(0, 4).map(t => {
-                    const ev = evMap[t] ? `主图原文命中:「${evMap[t]}」· 点击筛选` : `点击筛选促销点: ${t}`;
-                    return `<span class="gal-mini-tag gal-mini-mkt" onclick="toggleGalleryMktTag('${escapeJs(t)}')" title="${escapeHtml(ev)}">🎁${escapeHtml(t)}</span>`;
-                }).join('');"""
             )
 
         with open(target_file, "w", encoding="utf-8") as f:

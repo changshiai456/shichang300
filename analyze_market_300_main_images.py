@@ -117,19 +117,143 @@ MARKETING_RULES = [
 ]
 
 
+PURE_NUM_BOX_RE = re.compile(r'^[¥￥\-\+\s\d\.%]+(?:元|起|折|天|年|万|w\+?|cm|mm)?$', re.IGNORECASE)
+
+
+def annotate_ocr_boxes_hierarchy(ocr_items, img_w, img_h):
+    """
+    结合 RapidOCR 坐标框计算每个文本块的真实单字字号比例(char_rh)与位置(rcx, rcy)，
+    自动修正竖排文字高度虚高，区分：
+      - primary（第一视觉层级：主图大字主标题 或 中上黄金视觉区主副标题）
+      - secondary（辅助视觉层级：小字/侧边角标/底部细则）
+    """
+    if not ocr_items or not img_w or not img_h:
+        return []
+
+    raw_boxes = []
+    for box, txt, sc in ocr_items:
+        t = (txt or "").strip()
+        if not t:
+            continue
+        xs = [pt[0] for pt in box]
+        ys = [pt[1] for pt in box]
+        bw = max(1.0, max(xs) - min(xs))
+        bh = max(1.0, max(ys) - min(ys))
+        rcx = (sum(xs) / 4.0) / img_w
+        rcy = (sum(ys) / 4.0) / img_h
+
+        # 自动识别竖排文字（如竖排“品牌代言人”），还原真实单字字号
+        if bh > bw * 1.35 and len(t) >= 2:
+            char_rh = min(bw, bh / len(t)) / img_h
+        else:
+            char_rh = bh / img_h
+
+        raw_boxes.append({
+            "t": t,
+            "rh": round(char_rh, 4),
+            "rcx": round(rcx, 3),
+            "rcy": round(rcy, 3),
+            "is_num": bool(PURE_NUM_BOX_RE.match(t))
+        })
+
+    # 以“非纯数字、非底部细则”的中文/混合文本最大单字高度作为基准，避免大字价格数字压低标题权重
+    text_rhs = [b["rh"] for b in raw_boxes if not b["is_num"] and len(b["t"]) >= 2 and b["rcy"] <= 0.85]
+    if not text_rhs:
+        text_rhs = [b["rh"] for b in raw_boxes if not b["is_num"]] or [0.05]
+    max_char_rh = max(text_rhs)
+
+    annotated = []
+    for b in raw_boxes:
+        rh = b["rh"]
+        rcx = b["rcx"]
+        rcy = b["rcy"]
+        hr = rh / max_char_rh if max_char_rh > 0 else 0.0
+
+        # 排除最右侧/最左侧窄边小图标区（如 0.92 处的送新取旧/沙利文小红标）与底部价格说明条
+        in_side_margin = (rcx > 0.87 or rcx < 0.08) and rh < 0.045
+        in_bottom_strip = (rcy > 0.80)
+        in_hero_zone = (0.09 <= rcy <= 0.62) and (0.08 <= rcx <= 0.87)
+
+        is_primary = (
+            (not in_side_margin and not in_bottom_strip and hr >= 0.55 and rh >= 0.032)
+            or
+            (in_hero_zone and not in_side_margin and hr >= 0.45 and rh >= 0.026)
+        )
+        annotated.append({
+            "t": b["t"],
+            "rh": rh,
+            "hr": round(hr, 2),
+            "rcx": rcx,
+            "rcy": rcy,
+            "tier": "primary" if is_primary else "secondary"
+        })
+    return annotated
+
+
+def extract_tiered_tags(annotated_boxes, rules):
+    """
+    严格所见即所得匹配，同时按字号与视觉位置自动拆分为：
+      - primary_tags（第一卖点：命中于大字/中上黄金视觉区）
+      - secondary_tags（辅助卖点：仅命中于小字/角标/底部区）
+      - all_tags（去重全集）
+      - evidence（每条标签的最醒目命中原文、层级、相对字号%与位置%）
+    """
+    primary_boxes = [b for b in annotated_boxes if b["tier"] == "primary"]
+    secondary_boxes = [b for b in annotated_boxes if b["tier"] != "primary"]
+
+    primary_tags = []
+    secondary_tags = []
+    all_tags = []
+    evidence = {}
+
+    def find_best_hit(box_list, label, kws):
+        hits = []
+        for b in box_list:
+            txt_chk = b["t"].lower().replace("软硬适中", "") if label == "偏软 / 软睡感" else b["t"].lower()
+            if any(k.lower() in txt_chk for k in kws):
+                hits.append(b)
+        if not hits:
+            return None
+        hits.sort(key=lambda x: (-x["rh"], x["rcy"]))
+        return hits[0]
+
+    for label, kws in rules:
+        p_hit = find_best_hit(primary_boxes, label, kws)
+        if p_hit:
+            primary_tags.append(label)
+            all_tags.append(label)
+            evidence[label] = {
+                "text": p_hit["t"],
+                "tier": "primary",
+                "char_pct": round(p_hit["rh"] * 100, 1),
+                "pos_y": round(p_hit["rcy"] * 100)
+            }
+        else:
+            s_hit = find_best_hit(secondary_boxes, label, kws)
+            if s_hit:
+                secondary_tags.append(label)
+                all_tags.append(label)
+                evidence[label] = {
+                    "text": s_hit["t"],
+                    "tier": "secondary",
+                    "char_pct": round(s_hit["rh"] * 100, 1),
+                    "pos_y": round(s_hit["rcy"] * 100)
+                }
+
+    return primary_tags, secondary_tags, all_tags, evidence
+
+
 def extract_tags_with_evidence(ocr_lines, ocr_text, rules):
-    """严格所见即所得匹配标签，并记录每条标签对应的主图 OCR 原文行作为证据"""
+    """兼容旧调用接口"""
     lines = ocr_lines or ([ocr_text] if ocr_text else [])
     low_full = (ocr_text or "").lower()
     matched = []
     evidence = {}
     for label, kws in rules:
-        # 特殊防误判：偏软先剔除 软硬适中 再判断
         check_full = low_full.replace("软硬适中", "") if label == "偏软 / 软睡感" else low_full
         hit_kw = next((k for k in kws if k.lower() in check_full), None)
         if hit_kw:
             matched.append(label)
-            # 找出命中的原始 OCR 行作为证据展示
             ev_line = ""
             for ln in lines:
                 ln_chk = ln.lower().replace("软硬适中", "") if label == "偏软 / 软睡感" else ln.lower()
@@ -412,10 +536,12 @@ def main():
 
         ocr_items = []
         ocr_lines = []
+        img_w, img_h = 0, 0
         if img_path and os.path.exists(img_path):
             try:
                 img = cv2.imdecode(np.fromfile(img_path, dtype=np.uint8), cv2.IMREAD_COLOR)
                 if img is not None:
+                    img_h, img_w = img.shape[:2]
                     res, _ = ocr_engine(img)
                     if res:
                         for box, txt, score in res:
@@ -429,8 +555,11 @@ def main():
         if ocr_raw.strip():
             has_text_cnt += 1
 
-        selling_points = extract_tags(ocr_raw, SELLING_POINT_RULES)
-        marketing_text = extract_tags(ocr_raw, MARKETING_RULES)
+        annotated_boxes = annotate_ocr_boxes_hierarchy(ocr_items, img_w, img_h)
+        pri_sp, sec_sp, selling_points, sp_ev = extract_tiered_tags(annotated_boxes, SELLING_POINT_RULES)
+        pri_mkt, sec_mkt, marketing_text, mkt_ev = extract_tiered_tags(annotated_boxes, MARKETING_RULES)
+        tag_evidence = {**sp_ev, **mkt_ev}
+
         main_price, main_price_raw = extract_main_image_price(ocr_items, sku_min, sku_max)
         if main_price is not None:
             priced_cnt += 1
@@ -444,11 +573,18 @@ def main():
             "title": title,
             "main_img_url": p.get("main_img_url", ""),
             "has_image": bool(img_path),
+            "img_size": [img_w, img_h],
             "ocr_real": True,
             "ocr_raw": ocr_raw,
             "ocr_lines": ocr_lines,
+            "ocr_boxes": annotated_boxes,
+            "primary_selling_points": pri_sp,
+            "secondary_selling_points": sec_sp,
             "selling_points": selling_points,
+            "primary_marketing_text": pri_mkt,
+            "secondary_marketing_text": sec_mkt,
             "marketing_text": marketing_text,
+            "tag_evidence": tag_evidence,
             "visual_format": visual_format,
             "price_analysis": price_analysis,
             "analyzed_at": time.strftime("%Y-%m-%d %H:%M:%S")
@@ -467,8 +603,12 @@ def main():
             "主图vs1.8m最低价差(元)": price_analysis.get("price_diff") if price_analysis.get("price_diff") is not None else "",
             "低价引流度(%)": f"{price_analysis['attraction_ratio']}%" if price_analysis.get("attraction_ratio") is not None else "",
             "引流定位": price_analysis.get("attraction_level", ""),
-            "主图核心卖点": " / ".join(selling_points),
-            "主图营销促销点": " / ".join(marketing_text),
+            "第一核心卖点(主图大字/中上主区)": " / ".join(pri_sp),
+            "辅助卖点(小字/角标/底部)": " / ".join(sec_sp),
+            "主图全部卖点": " / ".join(selling_points),
+            "第一促销点(大字主视觉)": " / ".join(pri_mkt),
+            "辅助促销点(小字/角标/底部)": " / ".join(sec_mkt),
+            "主图全部营销促销点": " / ".join(marketing_text),
             "视觉呈现形式": " / ".join(visual_format),
             "主图OCR完整文字": ocr_raw,
             "主图高清链接": p.get("main_img_url", "")
