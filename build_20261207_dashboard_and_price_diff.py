@@ -272,6 +272,7 @@ def main():
                     "ocr_lines": v.get("ocr_lines", []),
                     "selling_points": v.get("selling_points", []),
                     "marketing_text": v.get("marketing_text", []),
+                    "tag_evidence": v.get("tag_evidence", {}),
                     "visual_format": v.get("visual_format", []),
                     "price_analysis": v.get("price_analysis", {})
                 }
@@ -592,6 +593,7 @@ def main():
             "ocr_lines": img_info.get("ocr_lines", []),
             "selling_points": img_info.get("selling_points", []),
             "marketing_text": img_info.get("marketing_text", []),
+            "tag_evidence": img_info.get("tag_evidence", {}),
             "visual_format": img_info.get("visual_format", []),
             "price_analysis": img_info.get("price_analysis", {}),
             "main_img_url": img_url,
@@ -614,6 +616,7 @@ def main():
             "ocr_lines": img_info.get("ocr_lines", []),
             "selling_points": img_info.get("selling_points", []),
             "marketing_text": img_info.get("marketing_text", []),
+            "tag_evidence": img_info.get("tag_evidence", {}),
             "visual_format": img_info.get("visual_format", []),
             "price_analysis": img_info.get("price_analysis", {})
         }
@@ -3772,6 +3775,29 @@ def main():
                 "function initMainImagesTab() {",
                 gallery_js + "\n        function initMainImagesTab() {",
                 1
+            )
+        else:
+            # 若已存在画廊脚本，更新悬停原文命中证据支持
+            content = content.replace(
+                "marketing_text: p.marketing_text || mid.marketing_text || [],\n                visual_format: p.visual_format || mid.visual_format || [],",
+                "marketing_text: p.marketing_text || mid.marketing_text || [],\n                tag_evidence: p.tag_evidence || mid.tag_evidence || {},\n                visual_format: p.visual_format || mid.visual_format || [],"
+            )
+            content = content.replace(
+                """                const spTagsHtml = info.selling_points.slice(0, 3).map(t =>
+                    `<span class="gal-mini-tag gal-mini-sp" onclick="toggleGallerySpTag('${escapeJs(t)}')" title="点击筛选卖点: ${escapeHtml(t)}">🎯${escapeHtml(t)}</span>`
+                ).join('');
+                const mktTagsHtml = info.marketing_text.slice(0, 3).map(t =>
+                    `<span class="gal-mini-tag gal-mini-mkt" onclick="toggleGalleryMktTag('${escapeJs(t)}')" title="点击筛选促销点: ${escapeHtml(t)}">🎁${escapeHtml(t)}</span>`
+                ).join('');""",
+                """                const evMap = info.tag_evidence || {};
+                const spTagsHtml = info.selling_points.slice(0, 4).map(t => {
+                    const ev = evMap[t] ? `主图原文命中:「${evMap[t]}」· 点击筛选` : `点击筛选卖点: ${t}`;
+                    return `<span class="gal-mini-tag gal-mini-sp" onclick="toggleGallerySpTag('${escapeJs(t)}')" title="${escapeHtml(ev)}">🎯${escapeHtml(t)}</span>`;
+                }).join('');
+                const mktTagsHtml = info.marketing_text.slice(0, 4).map(t => {
+                    const ev = evMap[t] ? `主图原文命中:「${evMap[t]}」· 点击筛选` : `点击筛选促销点: ${t}`;
+                    return `<span class="gal-mini-tag gal-mini-mkt" onclick="toggleGalleryMktTag('${escapeJs(t)}')" title="${escapeHtml(ev)}">🎁${escapeHtml(t)}</span>`;
+                }).join('');"""
             )
 
         with open(target_file, "w", encoding="utf-8") as f:
